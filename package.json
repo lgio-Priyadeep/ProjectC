@@ -1,0 +1,29 @@
+{
+  "name": "pantry-panic",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build && node scripts/build-offline.mjs",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "node --test tests/*.test.ts",
+    "native:sync": "npm run build && cap sync"
+  },
+  "dependencies": {
+    "@capacitor/core": "^8.6.3",
+    "@fontsource/barlow-condensed": "^5.2.8",
+    "@fontsource/ibm-plex-mono": "^5.2.7",
+    "@fontsource/space-grotesk": "^5.2.10",
+    "lucide": "npm:lucide-static@^0.468.0",
+    "phaser": "^3.90.0"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/cli": "^8.6.3",
+    "@capacitor/ios": "^8.6.3",
+    "typescript": "~5.9.3",
+    "vite": "^7.2.0"
+  },
+  "engines": { "node": ">=22.18.0" }
+}
