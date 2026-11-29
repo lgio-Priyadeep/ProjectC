@@ -11,8 +11,8 @@ Pantry Panic is a single-player survival arcade game. Collect fresh snacks to sc
 | `player` | Center of the arena, facing right, base radius `20`, zero velocity | Normal movement and train knockback contribute separately to position. |
 | `lives` | `3` | The round ends as soon as this reaches zero. |
 | `score` and `peakScore` | `0` | Rotten fruit can lower the current score. The high score follows the peak. |
-| `level` and `levelProgress` | Level `1`, `0/8` progress | Every eighth fresh snack advances the level and resets the bar. |
-| `flavor`, `chain`, and `bestChain` | No flavor, `0`, `0` | The current streak counts successive fresh snacks of the same flavor. |
+| `level` and `levelProgressHundredths` | Level `1`, `0/15` progress | Every 15 fruit points advances the level. Any surplus fills the next bar. |
+| Global and local streaks | Both `0`, no local flavor | Global counts every clean fresh pickup. Local counts consecutive pickups of one flavor. The round tracks the best count for each. |
 | `shieldTime` and `trainRecovery` | `0` | The shield and train recovery have independent countdowns. |
 | `seconds` | `0` | Pausing freezes the simulation clock and all gameplay timers. |
 
@@ -20,31 +20,34 @@ Pantry Panic is a single-player survival arcade game. Collect fresh snacks to sc
 
 | Pickup | Score | Progress | Other effects |
 | --- | --- | --- | --- |
-| Fresh bao, berry, or citrus | `+10` normally or `+40` on each third snack in the current matching streak | `+1` | Adds `0.85` to the base player radius, up to `43`. |
-| Rotten fruit | Deducts up to `20`, with a floor of `0` | Deducts up to `2`, with a floor of `0` | Clears the streak, reduces the base radius by `3.5` to a minimum of `20`, and triggers a `0.45 s` color flash. Costs one life if progress was already `0` at pickup. |
-| Deadly fruit | No point change | No progress change | Costs one life and clears the streak. The shield and train recovery do not absorb the life loss. |
+| Fresh bao, berry, or citrus | `75` to `100` base points, scaled by the local multiplier | `0.75` to `1.00` fruit points by size | Adds `0.85` to the base player radius, up to `43`. |
+| Rotten fruit | Deducts up to `125`, with a floor of `0` | Deducts up to `1.25`, with a floor of `0` | Clears both streaks, reduces the base radius by `3.5` to a minimum of `20`, and triggers a `0.45 s` color flash. Costs one life if progress was already `0` at pickup. |
+| Deadly fruit | No point change | No progress change | Costs one life and clears both streaks. The shield and train recovery do not absorb the life loss. |
 | Shield | No point change | No progress change | Sets shield time to `4 s`. Collecting another refreshes the timer. |
 
-A new fresh flavor starts a streak of one. The same flavor increments the streak. Counts `3`, `6`, `9`, and so on award `40` points for that pickup. The best streak tracks the largest count reached. A damaging train, deadly fruit, or rotten fruit clears the current streak. Collecting or breaking a shield preserves it.
+A fresh pickup increases the global streak regardless of flavor. Switching flavor starts the local streak at one. Matching the flavor increases it across all fruit sizes. The arcade score multiplier is `1×` for the first two pickups, `1.2×` for the third, `1.3×` for the fourth, and rises by `0.1×` for each subsequent match. The game rounds the result to a whole arcade point. Progress uses the fruit's unmodified value. Life-losing train hits, deadly fruit, and rotten fruit clear both streaks. Picking up or breaking a shield, knockback during recovery, and leveling up preserve them.
 
-Rotten fruit checks whether the progress bar is empty before it deducts progress. For example, a pickup at `1/8` drops the bar to `0/8` and costs points only. A second rotten pickup at `0/8` also costs one life. Both kinds of fruit damage leave an active shield in place until it expires or absorbs a train hit.
+Rotten fruit checks whether the progress bar is empty before it makes the deduction. A pickup at `1/15` drops the bar to `0/15`. A second rotten pickup at `0/15` also costs one life. Both kinds of fruit damage leave an active shield in place until it expires or absorbs a train hit.
 
 ## Level progression and difficulty
 
-Each fresh pickup increments the bar. On the eighth pickup, the game applies the snack points, advances one level, resets progress to zero, and applies the level bonus. The streak used for the bonus includes the snack that filled the bar. A level-up preserves the streak for the next pickup.
+Each fresh pickup adds progress based on its assigned size. At `15` fruit points, the game applies the snack score and a flat `50`-point bonus, advances one level, and carries any excess progress to the next bar. A pickup worth `0.83` at `14.95/15` leaves `0.78/15` on the next level.
 
 ```text
 sizeMultiplier  = 1.10 ^ (level - 1)
 speedMultiplier = 1.15 ^ (level - 1)
-levelBonus      = 50 + (chain >= 2 ? 10 * chain : 0)
+baseScore       = round(100 × 1.10 ^ (fruitSizeLevel - level))
+fruitPoints     = baseScore / 100
 ```
 
-| Example from a fresh run | Snack points | Level bonus | Score at level 2 |
-| --- | ---: | ---: | ---: |
-| Eight alternating flavors | 80 | 50 | 130 |
-| Eight snacks of the same flavor | 140 | 130 | 270 |
+| Fresh fruit size | Fruit points | Base arcade points |
+| --- | ---: | ---: |
+| Current level | 1.00 | 100 |
+| One level smaller | 0.91 | 91 |
+| Two levels smaller | 0.83 | 83 |
+| Three levels smaller | 0.75 | 75 |
 
-The sizing multiplier affects train and token artwork and contact geometry, and the player's effective body radius. The radius used for movement and collision is the lesser of `baseRadius × sizeMultiplier` and the largest radius that fits within the padded arena. The speed multiplier affects player movement, food, moving shields, trains, and train knockback. At level 3 these multipliers are `1.21` and `1.3225` respectively. The HUD and arena layout use viewport sizing independently of level.
+The current level's size multiplier affects trains, harmful fruit, shields, and the player's body radius. Fresh fruit artwork and contact radius use the pickup's assigned size level. The player radius is capped at the largest radius that fits within the padded arena. The speed multiplier affects player movement, food, moving shields, trains, and train knockback. At level 3 these multipliers are `1.21` and `1.3225`, respectively.
 
 ## Spawn schedules and trajectories
 
@@ -63,7 +66,9 @@ Each regular spawn chooses a random edge and a point along it. The initial direc
 
 Base speed is sampled from `75` up to `130` units per second, with independently sampled directions. At level 2 that corresponds to `86.25` up to `149.5` units per second. The level multiplier changes the magnitude of movement and keeps the same direction. There are no collision reactions between food, scenery, trains, or other pickups.
 
-At spawn time an item needs at least `35` units of clearance from existing tokens. Food also needs clearance from the player equal to the sum of their contact radii. This can skip a starter or regular spawn. After creation, the item is collectible from age `0.24 s`. The base token contact radius is `14` units and scales with the level.
+At spawn time an item needs at least `35` units of clearance from existing tokens. Food also needs clearance from the player equal to the sum of their contact radii. This can skip a starter or regular spawn. After creation, the item is collectible from age `0.24 s`. The base token contact radius is `14` units.
+
+Fresh spawns choose from the current size and the previous three size levels with weights `55/25/13/7`, largest first. Levels 1–3 distribute the weights proportionally across the available sizes. Fruit retains its size when the level changes. A level-up removes fresh fruit outside the new four-size window.
 
 The game samples food types using these probabilities. The remaining probability is divided equally across the three fresh flavors.
 
@@ -96,7 +101,7 @@ The simulation resolves a train overlap in this order.
 
 1. Mark the train as having hit this player and apply knockback.
 2. If a prior train recovery timer is active, emit a knockback-only event.
-3. Otherwise start `1.35 s` of train recovery. An active shield breaks and absorbs the life loss. With no active shield, take one life and clear the streak.
+3. Otherwise start `1.35 s` of train recovery. An active shield breaks and absorbs the life loss. With no active shield, take one life and clear both streaks.
 
 Collision detection samples entity positions on each fixed tick. The game applies the circle and rectangle overlap rules to those sampled positions. The level multipliers compound without a configured level cap, so changes to speed, base radius, or hitbox dimensions can alter collision behavior at high levels.
 
@@ -106,4 +111,4 @@ Collision detection samples entity positions on each fixed tick. The game applie
 
 ## Score retention and replay
 
-The peak is updated after every fresh pickup, including any level bonus. The results panel displays the current final score, the final level, and the best streak. A new record callout uses the run's peak, which can be higher than the final score after rotten fruit. Restarting or returning to the title creates a fresh round. The high score and mute preference are the persistent values. See [storage details](architecture.md#local-persistence).
+The peak is updated after every fresh pickup, including any level bonus. The results panel displays the final score, the final level, and the best global and local streaks. A new record callout uses the run's peak, which can be higher than the final score after rotten fruit. Restarting or returning to the title creates a fresh round. The high score and mute preference are the persistent values. See [storage details](architecture.md#local-persistence).

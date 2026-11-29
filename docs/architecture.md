@@ -60,9 +60,9 @@ flowchart LR
 | Application state | Entry and behavior | Exit |
 | --- | --- | --- |
 | `menu` | Title and guide are visible. The idle preview draws illustrative items without simulating a run. | Start, Enter, or gamepad confirm starts a fresh round. |
-| `running` | The scene steps the model. The HUD displays score, level, progress, lives, shield time, streak, and elapsed time. | Pause input freezes the run. An `end` event opens results. |
+| `running` | The scene steps the model. The HUD displays score, level, fractional progress, lives, shield time, both streaks, the local score multiplier, and elapsed time. | Pause input freezes the run. An `end` event opens results. |
 | `paused` | A pause overlay covers the frozen arena. Input state and the step accumulator are cleared. | Resume keeps the same round. Return to title creates a new preview round. |
-| `results` | The last arena frame remains behind final score, level, and best streak. A record callout appears when the run beat the stored score. | Play Again starts a fresh round. Return to title opens the menu. |
+| `results` | The last arena frame remains behind final score, level, and both best streaks. A record callout appears when the run beat the stored score. | Play Again starts a fresh round. Return to title opens the menu. |
 
 The same pause path handles Escape, the toolbar and fullscreen pause buttons, the gamepad pause button, a hidden document, window blur, and `pagehide`. Returning to a foreground tab requires explicit resume. Main assigns focus to the primary overlay action during transitions and to the playfield when the run starts or resumes. `arena.dataset.state` controls CSS state and touch behavior.
 
@@ -74,7 +74,7 @@ For each tick, `Round.step()` returns the events in the order they occurred. The
 
 | Event | Payload | Consumers |
 | --- | --- | --- |
-| `snack` | The token, points, and `combo` flag | Score popup, particles, normal or combo sound. |
+| `snack` | The token, awarded points, and score multiplier in tenths | Score popup, particles, and the boosted pickup cue above `1×`. |
 | `rotten` | The token, `pointsLost`, and `lifeLost` | Score or life-loss popup and the matching sound cue. |
 | `deadly` | The token | Life-loss popup and sound. |
 | `shield` | The token | Pickup feedback and sound. The active countdown and aura read from `Round`. |
@@ -92,7 +92,7 @@ When the logical width changes, `Round.resize()` scales player and train horizon
 
 The arena background is a texture generated from `drawMarket()`. Dynamic objects use a reusable `Graphics` layer. Score popups use Phaser text with a short lifetime. Thumbnails in the guide use the same draw routines and copy generated textures into HTML canvases. The title preview uses its own illustration positions and bobbing animation. Active food uses the position from the simulation directly, so the displayed path is straight. `prefers-reduced-motion` is read at scene construction and suppresses decorative bobbing, walking animation, particles, shake, and popup rise. Game movement and warning lanes still communicate gameplay.
 
-The HUD uses a native `<progress>` element, labeled icon buttons, a textual life count for assistive technology, a shield countdown label, and a live game-status region. The shield badge is drawn by the DOM and the outline is drawn by the scene. Colored and shaped food silhouettes, lane markers, and score popups provide cues during play. At widths up to `335 px` the shield icon and level fraction are hidden to make room for the active countdown and progress track.
+The HUD uses a native `<progress>` element with a textual fruit-point value, labeled icon buttons, a textual life count for assistive technology, a shield countdown label, and a live game-status region. The shield badge is drawn by the DOM and the outline is drawn by the scene. Colored and shaped food silhouettes, lane markers, and score popups provide cues during play. At widths up to `335 px` the shield icon is hidden to make room for the active countdown.
 
 ## Input and audio
 
@@ -113,7 +113,8 @@ Movement priority is an active keyboard vector, then a captured pointer, then ga
 
 | Key | Value and update behavior |
 | --- | --- |
-| `pantry-panic.best.v1` | String representation of a positive safe integer. Invalid values fall back to zero. `main.ts` writes when a run's peak beats the stored record, including during an active game. |
+| `pantry-panic.best.v2` | Current scoring record as a positive safe integer string. Invalid values fall back to zero. `main.ts` writes when a run's peak beats the stored record. |
+| `pantry-panic.best.v1` | Record from the original scoring rules, retained in storage. |
 | `pantry-panic.muted.v1` | `true` or `false` as a string. The sound control writes it on toggle. |
 
 Storage is local to the browser origin and profile or to the native WebView. A storage exception leaves the current tab or session playable using the in-memory values. A run itself lives in memory. The architecture has no server API, account system, cloud leaderboard, or score synchronization across browser origins or native platforms.

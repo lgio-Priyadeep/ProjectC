@@ -2,14 +2,20 @@ export type Point = { x: number; y: number };
 export type Flavor = 'bao' | 'berry' | 'citrus';
 export type TokenKind = Flavor | 'rotten' | 'deadly' | 'shield';
 
-export interface Token extends Point {
+interface TokenMotion extends Point {
   id: number;
-  kind: TokenKind;
   age: number;
   ttl: number;
   vx: number;
   vy: number;
 }
+
+export type Token = TokenMotion & (
+  | { kind: Flavor; sizeLevel: number }
+  | { kind: 'rotten' }
+  | { kind: 'deadly' }
+  | { kind: 'shield' }
+);
 
 export interface Train extends Point {
   id: number;
@@ -20,7 +26,7 @@ export interface Train extends Point {
 }
 
 export type RoundEvent =
-  | { kind: 'snack'; token: Token; points: number; combo: boolean }
+  | { kind: 'snack'; token: Token; points: number; multiplierTenths: number }
   | { kind: 'rotten'; token: Token; pointsLost: number; lifeLost: boolean }
   | { kind: 'deadly' | 'shield'; token: Token }
   | { kind: 'train-impact'; outcome: 'life-lost' | 'shield-broken' | 'knockback' }
@@ -34,11 +40,11 @@ export const FLAVORS: readonly Flavor[] = ['bao', 'berry', 'citrus'];
 export const PADDING = { x: 45, y: 54 };
 export const TRAIN_HALF_LENGTH = 45;
 export const TRAIN_HALF_WIDTH = 19;
-export const ROTTEN_PENALTY = 20;
-export const FRUIT_PER_LEVEL = 8;
-export const ROTTEN_PROGRESS_LOSS = 2;
+export const FRUIT_POINT_SCALE = 100;
+export const FRUIT_PER_LEVEL = 15;
+export const ROTTEN_PROGRESS_LOSS = 1.25 * FRUIT_POINT_SCALE;
+export const ROTTEN_PENALTY = ROTTEN_PROGRESS_LOSS;
 export const LEVEL_BONUS = 50;
-export const LEVEL_STREAK_BONUS = 10;
 export const SHIELD_DURATION = 4;
 const TRAIN_FREQUENCY_MULTIPLIER = 1.5;
 const FRUIT_MIN_SPEED = 75;
@@ -46,6 +52,10 @@ const FRUIT_MAX_SPEED = 130;
 const START_RADIUS = 20;
 const MAX_RADIUS = 43;
 const TOKEN_RADIUS = 14;
+const SIZE_GROWTH = 1.1;
+const PROGRESS_PER_LEVEL = FRUIT_PER_LEVEL * FRUIT_POINT_SCALE;
+const FRESH_SIZE_WEIGHTS = [55, 25, 13, 7] as const;
+const MAX_SIZE_LEVEL_GAP = FRESH_SIZE_WEIGHTS.length - 1;
 
 const clamp = (number: number, min: number, max: number) => Math.min(Math.max(number, min), max);
 
@@ -59,10 +69,12 @@ export class Round {
   shieldTime = 0;
   seconds = 0;
   level = 1;
-  levelProgress = 0;
-  chain = 0;
-  bestChain = 0;
-  flavor: Flavor | null = null;
+  levelProgressHundredths = 0;
+  globalStreak = 0;
+  bestGlobalStreak = 0;
+  localStreak = 0;
+  bestLocalStreak = 0;
+  localFlavor: Flavor | null = null;
   trainRecovery = 0;
   rottenFlash = 0;
   width: number;
@@ -94,7 +106,15 @@ export class Round {
   }
 
   get sizeMultiplier(): number {
-    return 1.1 ** (this.level - 1);
+    return SIZE_GROWTH ** (this.level - 1);
+  }
+
+  get localMultiplierTenths(): number {
+    return this.localStreak < 3 ? 10 : this.localStreak + 9;
+  }
+
+  tokenScale(token: Token): number {
+    return 'sizeLevel' in token ? SIZE_GROWTH ** (token.sizeLevel - 1) : this.sizeMultiplier;
   }
 
   get speedMultiplier(): number {
@@ -144,7 +164,13 @@ export class Round {
       if (this.level >= 5 && this.random() < 0.34) this.spawnTrain();
     }
 
+    const startLevel = this.level;
     this.updateTokens(dt, events);
+    if (this.level !== startLevel) {
+      for (let index = this.tokens.length - 1; index >= 0; index--) {
+        if (this.isOutgrownFruit(this.tokens[index])) this.tokens.splice(index, 1);
+      }
+    }
     if (!this.ended) this.updateTrains(dt, events);
     return events;
   }
@@ -178,10 +204,29 @@ export class Round {
     return FLAVORS[Math.floor(this.random() * FLAVORS.length)];
   }
 
+  private chooseFreshSizeLevel(): number {
+    const weights = FRESH_SIZE_WEIGHTS.slice(0, this.level);
+    if (weights.length === 1) return this.level;
+    let roll = this.random() * weights.reduce((total, weight) => total + weight, 0);
+    for (const [gap, weight] of weights.entries()) {
+      if (roll < weight) return this.level - gap;
+      roll -= weight;
+    }
+    return this.level - weights.length + 1;
+  }
+
+  private isOutgrownFruit(token: Token): boolean {
+    return 'sizeLevel' in token && this.level - token.sizeLevel > MAX_SIZE_LEVEL_GAP;
+  }
+
   private spawnToken(kind = this.chooseToken(), edge?: number): boolean {
     const shield = kind === 'shield';
+    const sizing = kind === 'shield' || kind === 'rotten' || kind === 'deadly'
+      ? { kind }
+      : { kind, sizeLevel: this.chooseFreshSizeLevel() };
     const origin = shield ? this.randomArenaPoint() : this.fruitEntry(edge ?? Math.floor(this.random() * 4));
-    const clearance = this.playerRadius + (shield ? 49 : TOKEN_RADIUS * this.sizeMultiplier);
+    const spawnScale = SIZE_GROWTH ** ((sizing.sizeLevel ?? this.level) - 1);
+    const clearance = this.playerRadius + (shield ? 49 : TOKEN_RADIUS * spawnScale);
     if (Math.hypot(origin.x - this.player.x, origin.y - this.player.y) < clearance) return false;
     if (this.tokens.some((token) => Math.hypot(origin.x - token.x, origin.y - token.y) < 35)) return false;
 
@@ -189,7 +234,7 @@ export class Round {
     const direction = target ? Math.atan2(target.y - origin.y, target.x - origin.x) : this.random() * Math.PI * 2;
     const speed = shield ? 15 : FRUIT_MIN_SPEED + this.random() * (FRUIT_MAX_SPEED - FRUIT_MIN_SPEED);
     this.tokens.push({
-      ...origin, id: this.nextId++, kind, age: 0,
+      ...origin, ...sizing, id: this.nextId++, age: 0,
       ttl: shield ? 12 + this.random() * 4 : Infinity,
       vx: Math.cos(direction) * speed, vy: Math.sin(direction) * speed,
     });
@@ -212,14 +257,14 @@ export class Round {
 
   private updateTokens(dt: number, events: RoundEvent[]): void {
     const distanceTime = dt * this.speedMultiplier;
-    const tokenRadius = TOKEN_RADIUS * this.sizeMultiplier;
     for (let index = this.tokens.length - 1; index >= 0; index--) {
       const token = this.tokens[index];
       token.age += dt;
-      if (token.age >= token.ttl) {
+      if (token.age >= token.ttl || this.isOutgrownFruit(token)) {
         this.tokens.splice(index, 1);
         continue;
       }
+      const tokenRadius = TOKEN_RADIUS * this.tokenScale(token);
       const nextX = token.x + token.vx * distanceTime;
       const nextY = token.y + token.vy * distanceTime;
       if (token.kind === 'shield') {
@@ -252,33 +297,35 @@ export class Round {
 
       if (token.kind === 'rotten') {
         const pointsLost = Math.min(this.score, ROTTEN_PENALTY);
-        const lifeLost = this.levelProgress === 0;
+        const lifeLost = this.levelProgressHundredths === 0;
         this.score -= pointsLost;
-        this.levelProgress = Math.max(0, this.levelProgress - ROTTEN_PROGRESS_LOSS);
-        this.clearChain();
+        this.levelProgressHundredths = Math.max(0, this.levelProgressHundredths - ROTTEN_PROGRESS_LOSS);
         this.player.radius = Math.max(START_RADIUS, this.player.radius - 3.5);
         this.rottenFlash = 0.45;
         events.push({ kind: 'rotten', token, pointsLost, lifeLost });
         if (lifeLost) this.loseLife(events);
+        else this.clearStreaks();
         if (this.ended) return;
         continue;
       }
 
-      this.chain = this.flavor === token.kind ? this.chain + 1 : 1;
-      this.flavor = token.kind;
-      this.bestChain = Math.max(this.bestChain, this.chain);
-      const combo = this.chain % 3 === 0;
-      const points = combo ? 40 : 10;
+      this.globalStreak++;
+      this.bestGlobalStreak = Math.max(this.bestGlobalStreak, this.globalStreak);
+      this.localStreak = this.localFlavor === token.kind ? this.localStreak + 1 : 1;
+      this.localFlavor = token.kind;
+      this.bestLocalStreak = Math.max(this.bestLocalStreak, this.localStreak);
+      const basePoints = Math.round(FRUIT_POINT_SCALE * SIZE_GROWTH ** (token.sizeLevel - this.level));
+      const multiplierTenths = this.localMultiplierTenths;
+      const points = Math.round(basePoints * multiplierTenths / 10);
       this.score += points;
       this.player.radius = Math.min(MAX_RADIUS, this.player.radius + 0.85);
-      events.push({ kind: 'snack', token, points, combo });
-      this.levelProgress++;
-      if (this.levelProgress === FRUIT_PER_LEVEL) {
+      events.push({ kind: 'snack', token, points, multiplierTenths });
+      this.levelProgressHundredths += basePoints;
+      if (this.levelProgressHundredths >= PROGRESS_PER_LEVEL) {
         this.level++;
-        this.levelProgress = 0;
-        const bonus = LEVEL_BONUS + (this.chain > 1 ? this.chain * LEVEL_STREAK_BONUS : 0);
-        this.score += bonus;
-        events.push({ kind: 'level-up', level: this.level, points: bonus });
+        this.levelProgressHundredths -= PROGRESS_PER_LEVEL;
+        this.score += LEVEL_BONUS;
+        events.push({ kind: 'level-up', level: this.level, points: LEVEL_BONUS });
       }
       this.peakScore = Math.max(this.peakScore, this.score);
     }
@@ -357,12 +404,13 @@ export class Round {
 
   private loseLife(events: RoundEvent[]): void {
     this.lives--;
-    this.clearChain();
+    this.clearStreaks();
     if (this.ended) events.push({ kind: 'end' });
   }
 
-  private clearChain(): void {
-    this.chain = 0;
-    this.flavor = null;
+  private clearStreaks(): void {
+    this.globalStreak = 0;
+    this.localStreak = 0;
+    this.localFlavor = null;
   }
 }

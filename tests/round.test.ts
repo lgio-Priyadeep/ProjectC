@@ -1,14 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FIELD_HEIGHT, FLAVORS, FRUIT_PER_LEVEL, LEVEL_BONUS, LEVEL_STREAK_BONUS, NARROW_FIELD, ROTTEN_PENALTY, Round, SHIELD_DURATION, WIDE_FIELD, type TokenKind } from '../src/game/round.ts';
+import { FIELD_HEIGHT, FLAVORS, FRUIT_PER_LEVEL, FRUIT_POINT_SCALE, LEVEL_BONUS, NARROW_FIELD, ROTTEN_PENALTY, ROTTEN_PROGRESS_LOSS, Round, SHIELD_DURATION, WIDE_FIELD, type Token, type TokenKind } from '../src/game/round.ts';
 
 const tick = 1 / 60;
 const idle = { x: 0, y: 0 };
 
-function collect(round: Round, kind: TokenKind) {
-  round.tokens.splice(0, round.tokens.length, {
-    id: 99, kind, x: round.player.x, y: round.player.y, age: 1, ttl: 10, vx: 0, vy: 0,
-  });
+function pickup(round: Round, kind: TokenKind, sizeLevel = round.level): Token {
+  const motion = {
+    id: 99, x: round.player.x, y: round.player.y, age: 1, ttl: 10, vx: 0, vy: 0,
+  };
+  if (kind === 'rotten' || kind === 'deadly' || kind === 'shield') return { ...motion, kind };
+  return { ...motion, kind, sizeLevel };
+}
+
+function collect(round: Round, kind: TokenKind, sizeLevel = round.level) {
+  round.tokens.splice(0, round.tokens.length, pickup(round, kind, sizeLevel));
   return round.step(tick, idle);
 }
 
@@ -18,25 +24,39 @@ function addTrain(round: Round, warning = 0) {
   round.trains.unshift({ id: nextTrainId++, horizontal: true, direction: 1, x: round.player.x, y: round.player.y, warning, speed: 0 });
 }
 
-test('snacks grow the lunchbox and every third matching snack awards a combo', () => {
+test('matching flavors of different sizes increase the local multiplier from the third pickup', () => {
   const round = new Round(WIDE_FIELD);
+  round.level = 4;
   const startRadius = round.player.radius;
-  for (let i = 0; i < 2; i++) collect(round, 'bao');
-  const [combo] = collect(round, 'bao');
-  assert.equal(round.score, 60);
-  assert.equal(round.chain, 3);
+  const sizeLevels = [4, 3, 2, 1, 4, 1];
+  const expected = [[100, 10], [91, 10], [100, 12], [98, 13], [140, 14], [113, 15]];
+  const rewards = sizeLevels.map((sizeLevel) => {
+    const [event] = collect(round, 'bao', sizeLevel);
+    assert.equal(event.kind, 'snack');
+    return [event.points, event.multiplierTenths];
+  });
+  assert.deepEqual(rewards, expected);
+  assert.equal(round.score, 642);
+  assert.equal(round.levelProgressHundredths, 524);
+  assert.equal(round.globalStreak, 6);
+  assert.equal(round.localStreak, 6);
   assert.ok(round.player.radius > startRadius);
-  assert.ok(combo.kind === 'snack' && combo.combo);
 
   collect(round, 'berry');
-  assert.equal(round.chain, 1);
-  assert.equal(round.bestChain, 3);
+  assert.equal(round.globalStreak, 7);
+  assert.equal(round.localStreak, 1);
+  assert.equal(round.localMultiplierTenths, 10);
+  assert.equal(round.bestGlobalStreak, 7);
+  assert.equal(round.bestLocalStreak, 6);
   const [rotten] = collect(round, 'rotten');
-  assert.equal(round.chain, 0);
+  assert.equal(round.globalStreak, 0);
+  assert.equal(round.localStreak, 0);
+  assert.equal(round.localFlavor, null);
   assert.equal(round.lives, 3);
-  assert.equal(round.score, 70 - ROTTEN_PENALTY);
-  assert.equal(round.peakScore, 70);
-  assert.equal(round.levelProgress, 2);
+  assert.equal(round.score, 742 - ROTTEN_PENALTY);
+  assert.equal(round.peakScore, 742);
+  assert.equal(round.levelProgressHundredths, 624 - ROTTEN_PROGRESS_LOSS);
+  assert.deepEqual([round.bestGlobalStreak, round.bestLocalStreak], [7, 6]);
   assert.ok(rotten.kind === 'rotten' && rotten.pointsLost === ROTTEN_PENALTY && !rotten.lifeLost);
 
   round.score = 5;
@@ -45,12 +65,29 @@ test('snacks grow the lunchbox and every third matching snack awards a combo', (
   assert.ok(lowScore.kind === 'rotten' && lowScore.pointsLost === 5);
 });
 
+test('four rotten pickups erase five full-size fresh pickups in both progress and score', () => {
+  const round = new Round(WIDE_FIELD);
+  for (let i = 0; i < 5; i++) collect(round, FLAVORS[i % FLAVORS.length]);
+  assert.equal(round.levelProgressHundredths, 500);
+  assert.equal(round.score, 500);
+  for (let i = 0; i < 4; i++) {
+    const [event] = collect(round, 'rotten');
+    assert.equal(event.kind, 'rotten');
+    assert.equal(event.lifeLost, false);
+    assert.equal(event.pointsLost, 125);
+    assert.equal(round.levelProgressHundredths, 500 - (i + 1) * 125);
+  }
+  assert.equal(round.score, 0);
+  assert.equal(round.lives, 3);
+  assert.equal(round.peakScore, 500);
+});
+
 test('an already-empty level bar loses a life to rotten fruit', () => {
   const round = new Round(WIDE_FIELD);
   collect(round, 'shield');
   collect(round, 'citrus');
   const [drain] = collect(round, 'rotten');
-  assert.equal(round.levelProgress, 0);
+  assert.equal(round.levelProgressHundredths, 0);
   assert.equal(round.lives, 3);
   assert.ok(drain.kind === 'rotten' && !drain.lifeLost);
 
@@ -62,32 +99,106 @@ test('an already-empty level bar loses a life to rotten fruit', () => {
   assert.deepEqual(collect(round, 'rotten').map(({ kind }) => kind), ['rotten', 'end']);
 });
 
-test('eight fresh snacks level up and award the fixed or streak bonus', () => {
+test('fifteen full-size snacks level up with a flat bonus and preserve both streaks', () => {
   const round = new Round(WIDE_FIELD);
   for (let i = 0; i < FRUIT_PER_LEVEL - 1; i++) collect(round, FLAVORS[i % FLAVORS.length]);
   assert.equal(round.level, 1);
-  assert.equal(round.levelProgress, FRUIT_PER_LEVEL - 1);
+  assert.equal(round.levelProgressHundredths, (FRUIT_PER_LEVEL - 1) * FRUIT_POINT_SCALE);
   const [, fixed] = collect(round, FLAVORS[(FRUIT_PER_LEVEL - 1) % FLAVORS.length]);
   assert.deepEqual(fixed, { kind: 'level-up', level: 2, points: LEVEL_BONUS });
-  assert.equal(round.levelProgress, 0);
-  assert.equal(round.score, 80 + LEVEL_BONUS);
+  assert.equal(round.levelProgressHundredths, 0);
+  assert.equal(round.score, 1_550);
+  assert.deepEqual([round.globalStreak, round.localStreak], [15, 1]);
   assert.equal(round.sizeMultiplier, 1.1);
   assert.equal(round.speedMultiplier, 1.15);
   assert.equal(round.playerRadius, round.player.radius * 1.1);
 
   let second: ReturnType<typeof collect> = [];
   for (let i = 0; i < FRUIT_PER_LEVEL; i++) second = collect(round, 'bao');
-  assert.deepEqual(second.at(-1), { kind: 'level-up', level: 3, points: LEVEL_BONUS + FRUIT_PER_LEVEL * LEVEL_STREAK_BONUS });
+  assert.deepEqual(second.at(-1), { kind: 'level-up', level: 3, points: LEVEL_BONUS });
+  assert.deepEqual([round.globalStreak, round.localStreak], [30, 15]);
   assert.equal(round.sizeMultiplier, 1.1 ** 2);
   assert.equal(round.speedMultiplier, 1.15 ** 2);
   assert.equal(round.peakScore, round.score);
+});
+
+test('fruit size tiers award 100, 91, 83, and 75 hundredths and base arcade points', () => {
+  const round = new Round(WIDE_FIELD);
+  round.level = 8;
+  for (const [gap, value] of [100, 91, 83, 75].entries()) {
+    const before = round.levelProgressHundredths;
+    const [event] = collect(round, FLAVORS[gap % FLAVORS.length], round.level - gap);
+    assert.equal(event.kind, 'snack');
+    assert.equal(event.points, value);
+    assert.equal(round.levelProgressHundredths - before, value);
+  }
+});
+
+test('level-up carries surplus forward and removes outgrown fruit before it can be eaten', () => {
+  const round = new Round(WIDE_FIELD);
+  round.level = 4;
+  round.levelProgressHundredths = 1_495;
+  const outgrownAtPlayer = pickup(round, 'bao', 1);
+  const outgrownOffPlayer = { ...pickup(round, 'berry', 1), x: 20 };
+  const keeper = { ...pickup(round, 'citrus', 2), x: 20 };
+  round.tokens.splice(0, round.tokens.length, outgrownAtPlayer, pickup(round, 'berry', 2), outgrownOffPlayer, keeper);
+
+  const events = round.step(tick, idle);
+  assert.deepEqual(events.map(({ kind }) => kind), ['snack', 'level-up']);
+  assert.equal(round.level, 5);
+  assert.equal(round.levelProgressHundredths, 78);
+  assert.equal(round.score, 83 + LEVEL_BONUS);
+  assert.deepEqual(round.tokens, [keeper]);
+  assert.equal(round.tokenScale(keeper), 1.1);
+
+  const [snack] = collect(round, 'citrus', 2);
+  assert.equal(snack.kind, 'snack');
+  assert.equal(snack.points, 75);
+  assert.equal(round.levelProgressHundredths, 153);
+});
+
+test('fresh spawn weights are normalized over the current and available earlier tiers', () => {
+  const cases = [
+    { level: 1, rolls: [0, 0.999], tiers: [1, 1] },
+    { level: 2, rolls: [0, 0.687, 0.688, 0.999], tiers: [2, 2, 1, 1] },
+    { level: 3, rolls: [0.591, 0.592, 0.86, 0.861], tiers: [3, 2, 2, 1] },
+    { level: 8, rolls: [0.549, 0.55, 0.799, 0.80, 0.929, 0.93, 0.999], tiers: [8, 7, 7, 6, 6, 5, 5] },
+  ];
+  for (const { level, rolls, tiers } of cases) {
+    const actual = rolls.map((roll) => {
+      const randomValues: number[] = [];
+      const round = new Round(WIDE_FIELD, () => randomValues.shift() ?? 0.5);
+      assert.ok(round.tokens.every((token) => 'sizeLevel' in token && token.sizeLevel === 1));
+      round.level = level;
+      round.tokens.length = 0;
+      randomValues.push(0.9, 0.1, roll);
+      round.step(0.45, idle);
+      const [fruit] = round.tokens;
+      assert.ok(fruit && 'sizeLevel' in fruit);
+      return fruit.sizeLevel;
+    });
+    assert.deepEqual(actual, tiers, `Level ${level}`);
+  }
+});
+
+test('fresh collision radius follows the assigned size', () => {
+  const round = new Round(WIDE_FIELD);
+  round.level = 4;
+  const x = round.player.x + round.playerRadius + 16;
+  const small = { ...pickup(round, 'bao', 1), x };
+  const large = { ...pickup(round, 'berry', 4), x };
+  round.tokens.splice(0, round.tokens.length, small, large);
+  const [snack] = round.step(tick, idle);
+  assert.equal(snack.kind, 'snack');
+  assert.equal(snack.token, large);
+  assert.deepEqual(round.tokens, [small]);
 });
 
 test('fresh, rotten, and deadly fruit continue straight through the inner boundary and leave the screen', () => {
   for (const kind of [...FLAVORS, 'rotten', 'deadly'] as const) {
     const round = new Round(WIDE_FIELD);
     round.level = 2;
-    const token = { id: 100, kind, x: 44, y: 80, age: 2, ttl: Infinity, vx: -750, vy: -120 };
+    const token = { ...pickup(round, kind), id: 100, x: 44, y: 80, age: 2, ttl: Infinity, vx: -750, vy: -120 };
     round.tokens.splice(0, round.tokens.length, token);
     const dx = token.vx * tick * 1.15;
     const dy = token.vy * tick * 1.15;
@@ -169,6 +280,28 @@ test('one shield blocks train damage while leaving the full knockback', () => {
   assert.equal(round.shielded, false);
 });
 
+test('shields and recovery preserve both streaks and life-losing train hits reset them', () => {
+  const round = new Round(WIDE_FIELD);
+  collect(round, 'bao');
+  collect(round, 'berry');
+  collect(round, 'berry');
+  collect(round, 'shield');
+  assert.deepEqual([round.globalStreak, round.localStreak], [3, 2]);
+
+  addTrain(round);
+  assert.deepEqual(round.step(tick, idle), [{ kind: 'train-impact', outcome: 'shield-broken' }]);
+  assert.deepEqual([round.globalStreak, round.localStreak], [3, 2]);
+  addTrain(round);
+  assert.deepEqual(round.step(tick, idle), [{ kind: 'train-impact', outcome: 'knockback' }]);
+  assert.deepEqual([round.globalStreak, round.localStreak], [3, 2]);
+
+  round.trainRecovery = 0;
+  addTrain(round);
+  assert.deepEqual(round.step(tick, idle), [{ kind: 'train-impact', outcome: 'life-lost' }]);
+  assert.deepEqual([round.globalStreak, round.localStreak, round.localFlavor], [0, 0, null]);
+  assert.deepEqual([round.bestGlobalStreak, round.bestLocalStreak], [3, 2]);
+});
+
 test('shields expire after four seconds and another pickup refreshes the timer', () => {
   const round = new Round(WIDE_FIELD, () => 0.1);
   collect(round, 'shield');
@@ -209,11 +342,15 @@ test('trains arrive 1.5 times as often', () => {
 
 test('deadly fruit costs a life through a shield and train recovery', () => {
   const round = new Round(WIDE_FIELD);
+  collect(round, 'citrus');
+  collect(round, 'citrus');
   collect(round, 'shield');
   round.trainRecovery = 1;
   assert.equal(collect(round, 'deadly')[0].kind, 'deadly');
   assert.equal(round.lives, 2);
   assert.equal(round.shielded, true);
+  assert.deepEqual([round.globalStreak, round.localStreak, round.localFlavor], [0, 0, null]);
+  assert.deepEqual([round.bestGlobalStreak, round.bestLocalStreak], [2, 2]);
   collect(round, 'deadly');
   assert.deepEqual(collect(round, 'deadly').map(({ kind }) => kind), ['deadly', 'end']);
   assert.equal(round.lives, 0);

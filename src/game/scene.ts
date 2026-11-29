@@ -170,7 +170,8 @@ export class MarketScene extends Phaser.Scene {
     for (const train of this.round.trains) drawTrain(g, train, this.width, scale);
     for (const token of this.round.tokens) {
       const alpha = Math.min(1, token.age / 0.22, (token.ttl - token.age) / 0.65);
-      drawToken(g, token.kind, token.x, token.y, scale * (0.78 + Math.min(1, token.age / 0.24) * 0.22), alpha);
+      const entryScale = 0.78 + Math.min(1, token.age / 0.24) * 0.22;
+      drawToken(g, token.kind, token.x, token.y, this.round.tokenScale(token) * entryScale, alpha);
     }
     const { player, trainRecovery, rottenFlash, shielded } = this.round;
     const radius = this.round.playerRadius;
@@ -204,12 +205,12 @@ export class MarketScene extends Phaser.Scene {
       return;
     }
     const { x, y, kind } = event.token;
-    const combo = event.kind === 'snack' && event.combo;
-    const color = combo ? palette.lime : tokenColor[kind];
-    if (!this.reduceMotion) this.burst(x, y, color, combo || event.kind === 'deadly' ? 13 : 6);
+    const boosted = event.kind === 'snack' && event.multiplierTenths > 10;
+    const color = boosted ? palette.lime : tokenColor[kind];
+    if (!this.reduceMotion) this.burst(x, y, color, boosted || event.kind === 'deadly' ? 13 : 6);
 
     switch (event.kind) {
-      case 'snack': this.popup(x, y, combo ? `Combo +${event.points}` : `+${event.points}`, color, combo); break;
+      case 'snack': this.popup(x, y, boosted ? `+${event.points} · ${event.multiplierTenths / 10}×` : `+${event.points}`, color, boosted); break;
       case 'rotten': {
         const points = event.pointsLost ? `−${event.pointsLost}` : '';
         const label = event.lifeLost ? [points, '−1 life'].filter(Boolean).join(' · ') : points || 'Progress lost';

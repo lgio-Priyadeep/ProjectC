@@ -2,9 +2,9 @@
 
 Pantry Panic is a single-player arcade game inspired by the collect-and-dodge loop of *Bully*’s ConSumo. A runaway lunchbox collects snacks, outgrows gaps in train traffic, and tries to survive the night market.
 
-Collect eight fresh snacks to level up. Each level makes the moving objects 10% larger and 15% faster. Leveling up awards 50 points, plus 10 points per snack in a matching streak of two or more. Fresh snacks, deadly fruit, and rotten fruit enter from the screen edges at varying speeds and travel straight until collected or offscreen.
+Earn 15 fruit points to level up and gain 50 arcade points. The largest fresh snack on each level is worth one fruit point and 100 arcade points. Smaller snacks are worth a fraction of both. Fresh pickups build a global streak, and three or more snacks of the same flavor in a row multiply each pickup's arcade points. Each level increases the largest available size by 10% and movement speed by 15%.
 
-Trains knock you back and can take a life. A shield lasts four seconds and absorbs one damaging train hit while you still get knocked back. Skull-marked fruit takes a life through a shield. Rotten fruit removes up to 20 points and two units of level progress. Eating it with an empty bar costs a life. The high score records your highest score reached during a run.
+Trains knock you back and can take a life. A shield lasts four seconds and absorbs one damaging train hit while you still get knocked back. Skull-marked fruit takes a life through a shield. Bitten rotten fruit removes up to 1.25 fruit points and 125 arcade points. Eating it with an empty bar costs a life. The high score records the highest score reached during a run.
 
 [Play the private web release](https://pantry-panic-night-market.tealbatch5.chatgpt.site)
 

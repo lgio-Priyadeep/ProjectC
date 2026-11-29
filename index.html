@@ -33,8 +33,8 @@
               <div class="level-readout">
                 <strong id="level">01</strong>
                 <div class="level-meter">
-                  <progress id="level-progress" aria-label="Fruit collected toward the next level" value="0" max="8"></progress>
-                  <span id="level-count" aria-hidden="true">0/8</span>
+                  <progress id="level-progress" aria-label="Progress toward the next level" aria-valuetext="0 of 15 fruit points" value="0" max="15"></progress>
+                  <span id="level-count" aria-hidden="true">0/15</span>
                 </div>
               </div>
             </div>
@@ -52,7 +52,11 @@
             <div class="game-canvas" id="game-canvas" aria-label="Night market playfield"></div>
             <div class="arena-fade" aria-hidden="true"></div>
             <div class="arena-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-            <div id="combo" class="combo-meter" hidden aria-label="Snack combo"></div>
+            <div id="streaks" class="streak-meter" role="group" aria-label="Current streaks and score multiplier" hidden>
+              <span id="global-streak">Global 0</span>
+              <span id="local-streak">Local 0</span>
+              <strong id="streak-multiplier">1×</strong>
+            </div>
             <div id="joystick" class="joystick" aria-hidden="true" hidden><span></span></div>
 
             <div class="overlay" id="menu" aria-labelledby="game-title">
@@ -84,7 +88,8 @@
                 <div class="results-stats">
                   <span>Score<strong id="final-score">0</strong></span>
                   <span>Level<strong id="final-level">1</strong></span>
-                  <span>Best streak<strong id="final-chain">0</strong></span>
+                  <span>Best global streak<strong id="final-global-streak">0</strong></span>
+                  <span>Best local streak<strong id="final-local-streak">0</strong></span>
                 </div>
                 <button class="primary-button" id="again" type="button"><span data-icon="rotate"></span> Play again</button>
                 <button class="text-button" id="title-screen" type="button">Return to title</button>
@@ -107,11 +112,12 @@
           <section class="panel help-panel" aria-labelledby="help-label">
             <h2 id="help-label"><span data-icon="info" aria-hidden="true"></span>How to play</h2>
             <ul class="rules">
-              <li><span class="rule-art snack-art"><canvas data-art="bao" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Fill the level bar</h3><p>Collect eight fresh snacks to level up. Matching snacks build a streak for bigger bonuses.</p></div></li>
+              <li><span class="rule-art snack-art"><canvas data-art="bao" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Fill the level bar</h3><p>Earn 15 fruit points to level up. The largest fresh snacks are worth one fruit point each. Smaller snacks count for less.</p></div></li>
+              <li><span class="rule-art snack-art"><canvas data-art="berry" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Build streaks</h3><p>Every fresh snack adds to your global streak. Three in a row of the same flavor start a 1.2× score bonus. Each subsequent match adds 0.1×. Damage or bad fruit clears both streaks.</p></div></li>
               <li><span class="rule-art train-art"><canvas data-art="train" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Dodge trains</h3><p>Hits cost a life and send you flying. Watch the warning lanes.</p></div></li>
               <li><span class="rule-art shield-art"><canvas data-art="shield" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Collect shields</h3><p>Block one train hit within four seconds. The impact still throws you.</p></div></li>
               <li><span class="rule-art deadly-art"><canvas data-art="deadly" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Avoid deadly fruit</h3><p>The skull fruit takes one life, even with a shield.</p></div></li>
-              <li><span class="rule-art rotten-art"><canvas data-art="rotten" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Skip rotten fruit</h3><p>Lose 20 points and two units of progress. An already-empty bar costs a life.</p></div></li>
+              <li><span class="rule-art rotten-art"><canvas data-art="rotten" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Skip rotten fruit</h3><p>The bitten fruit with the minus sign takes away 1.25 fruit points and up to 125 arcade points. An already-empty bar costs a life.</p></div></li>
             </ul>
           </section>
 

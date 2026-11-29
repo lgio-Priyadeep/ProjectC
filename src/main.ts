@@ -19,14 +19,14 @@ import TrophyIcon from 'lucide/icons/trophy.svg?raw';
 import VolumeIcon from 'lucide/icons/volume-2.svg?raw';
 import MutedIcon from 'lucide/icons/volume-x.svg?raw';
 import { GameInput } from './game/input.ts';
-import { FRUIT_PER_LEVEL, type Round, type RoundEvent } from './game/round.ts';
+import { FRUIT_PER_LEVEL, FRUIT_POINT_SCALE, type Round, type RoundEvent } from './game/round.ts';
 import type { MarketScene } from './game/scene.ts';
 import { GameSound } from './game/sound.ts';
 import './style.css';
 
 type Screen = 'menu' | 'running' | 'paused' | 'results';
 
-const BEST_KEY = 'pantry-panic.best.v1';
+const BEST_KEY = 'pantry-panic.best.v2';
 const MUTE_KEY = 'pantry-panic.muted.v1';
 const icons: Record<string, string> = {
   gamepad: GamepadIcon, info: InfoIcon, minimize: MinimizeIcon, pause: PauseIcon,
@@ -59,7 +59,10 @@ const gameCanvas = element('game-canvas');
 const menu = element('menu');
 const paused = element('paused');
 const results = element('results');
-const combo = element('combo');
+const streaks = element('streaks');
+const globalStreak = element('global-streak');
+const localStreak = element('local-streak');
+const streakMultiplier = element('streak-multiplier');
 const scoreLabel = element('score');
 const levelLabel = element('level');
 const levelProgress = element<HTMLProgressElement>('level-progress');
@@ -113,9 +116,11 @@ function updateText(node: HTMLElement, value: string): void {
 function showRound(round: Round): void {
   updateText(scoreLabel, digits(round.score, 5));
   updateText(levelLabel, digits(round.level, 2));
-  if (levelProgress.value !== round.levelProgress) {
-    levelProgress.value = round.levelProgress;
-    updateText(levelCount, `${round.levelProgress}/${FRUIT_PER_LEVEL}`);
+  const fruitProgress = round.levelProgressHundredths / FRUIT_POINT_SCALE;
+  if (levelProgress.value !== fruitProgress) {
+    levelProgress.value = fruitProgress;
+    levelProgress.setAttribute('aria-valuetext', `${fruitProgress} of ${FRUIT_PER_LEVEL} fruit points`);
+    updateText(levelCount, `${fruitProgress}/${FRUIT_PER_LEVEL}`);
   }
   if (round.lives !== lastLives) {
     lastLives = round.lives;
@@ -139,11 +144,12 @@ function showRound(round: Round): void {
 
   const seconds = Math.floor(round.seconds);
   updateText(elapsedLabel, `${digits(Math.floor(seconds / 60), 2)}:${digits(seconds % 60, 2)}`);
-  combo.hidden = state !== 'running' || round.chain < 2;
-  if (!combo.hidden) {
-    const flavor = round.flavor === 'bao' ? 'Bao' : round.flavor === 'berry' ? 'Berry' : 'Citrus';
-    updateText(combo, `${flavor} streak ×${round.chain}`);
-  }
+  streaks.hidden = state !== 'running';
+  updateText(globalStreak, `Global ${round.globalStreak}`);
+  const flavor = round.localFlavor;
+  const flavorName = flavor ? ` ${flavor[0].toUpperCase()}${flavor.slice(1)}` : '';
+  updateText(localStreak, `Local ${round.localStreak}${flavorName}`);
+  updateText(streakMultiplier, `${round.localMultiplierTenths / 10}×`);
 
   if (round.peakScore > best) {
     best = round.peakScore;
@@ -158,7 +164,7 @@ function showScreen(next: Screen, focus = true): void {
   menu.hidden = next !== 'menu';
   paused.hidden = next !== 'paused';
   results.hidden = next !== 'results';
-  if (next !== 'running') combo.hidden = true;
+  streaks.hidden = next !== 'running';
   const allowPause = next === 'paused' || next === 'running';
   const pauseLabel = next === 'paused' ? 'Resume game' : 'Pause game';
   for (const button of [pauseButton, fullscreenPause]) {
@@ -237,12 +243,13 @@ function onEvent(event: RoundEvent): void {
     record.textContent = `New high score · ${round.peakScore}`;
     element('final-score').textContent = String(round.score);
     element('final-level').textContent = String(round.level);
-    element('final-chain').textContent = String(round.bestChain);
+    element('final-global-streak').textContent = String(round.bestGlobalStreak);
+    element('final-local-streak').textContent = String(round.bestLocalStreak);
     showScreen('results');
   }
   if (event.kind === 'rotten' && event.lifeLost) sound.play('deadly');
   else if (event.kind === 'train-impact' && event.outcome === 'shield-broken') sound.play('shield-break');
-  else sound.play(event.kind === 'snack' && event.combo ? 'combo' : event.kind);
+  else sound.play(event.kind === 'snack' && event.multiplierTenths > 10 ? 'combo' : event.kind);
 }
 
 startButton.addEventListener('click', start);

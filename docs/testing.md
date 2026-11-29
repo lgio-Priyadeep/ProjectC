@@ -16,13 +16,14 @@ npm run build
 
 | Scenario in `tests/round.test.ts` | Regression covered |
 | --- | --- |
-| Fresh snacks and matching streaks | Fresh pickups grow the player and increase score. Every third matching pickup awards `40`. Switching flavor resets the current streak, while the best streak and peak score survive a rotten pickup. |
-| Rotten fruit and the empty bar | A nonempty bar can drain to zero without costing a life. Further rotten pickups take a life, bypass an active shield, and can end the round. |
-| Level bonuses and scale | Eight snacks advance the level and reset progress. The fixed and streak-adjusted bonuses apply, and the size and speed multipliers compound at the next level. |
+| Fresh snacks and matching streaks | Fresh pickups grow the player and increase both streaks when the flavor matches. The third through sixth matches earn `1.2×` to `1.5×`. Changing flavor restarts the local streak, and rotten fruit clears both live counts. |
+| Rotten fruit and the empty bar | Four rotten pickups erase five full-size pickups' base value. A nonempty bar can drain to zero without costing a life. Further rotten pickups take a life, bypass an active shield, and can end the round. |
+| Level bonuses and scale | `15` fruit points advance the level, carry surplus progress forward, and award `50` arcade points. Current-level size and speed multipliers compound. |
+| Fresh size tiers | Spawn weights respect available sizes. Each tier sets base points and collision radius. A level-up removes fresh fruit more than three levels smaller. |
 | Unobstructed fruit trajectories | Each of the five food types crosses the visual padding line at a constant heading and exits once it passes the visible field. |
 | Faster food from the edges | Starter pickups enter from all four sides. Speeds vary within the configured range. The scheduled spawn enters near an edge. |
 | Train warning and fatal hits | Warning lanes cause no damage. A moving train pushes the player, and three unshielded hits end the round. |
-| Shield absorption | One shield absorbs the life loss while the lunchbox still moves from knockback. Two pickups refresh the same shield. |
+| Shield absorption | One shield absorbs the life loss while the lunchbox still moves from knockback. Shield and recovery knockback preserve both streaks. A life-losing hit clears them. |
 | Shield duration | The timer reaches zero after four seconds of active simulation following the latest pickup. A later train can deduct a life. |
 | Train cadence | First and repeat train deadlines use the `1.5×` frequency factor, allowing the fixed-step scheduling tolerance. |
 | Deadly fruit | It costs one life even during shield protection and train recovery, and it can end the run. |
@@ -32,7 +33,7 @@ npm run build
 
 ### Writing a model regression test
 
-Create `new Round(WIDE_FIELD, random)` when the outcome depends on randomness. Step it in `1 / 60` second increments with explicit input. Place a fixture token at the player's position with `age` above the collection threshold and zero velocity to exercise the pickup branches. Give trains distinct IDs because a contact is tracked once per train pass. For time-based scenarios, use a predictable random function or put the player away from train lanes and unintended food trajectories.
+Create `new Round(WIDE_FIELD, random)` when the outcome depends on randomness. Step it in `1 / 60` second increments with explicit input. Place a fixture token at the player's position with `age` above the collection threshold and zero velocity to exercise the pickup branches. Give fresh fruit a `sizeLevel` and give trains distinct IDs because a contact is tracked once per train pass. For time-based scenarios, use a predictable random function or put the player away from train lanes and unintended food trajectories.
 
 Assert both the emitted event and resulting state. A shield regression should check lives, shield time, and displacement. A progress regression should check the bar before and after the pickup because draining to zero and starting empty are different cases. Numeric checks on tick durations, velocities, and spawn times need a tolerance for floating-point arithmetic and tick quantization.
 
@@ -44,8 +45,8 @@ Use the dev server for iteration and `npm run preview` for the packaged web buil
 | --- | --- |
 | Startup | The title loads, the playfield mounts, Start enables, fonts and icons appear, and the console has no application errors. |
 | Core gameplay | Collect fresh food, let a train warning turn into an impact, use a shield, and reach results through loss of all lives. Replay resets the run. |
-| Level and scoring | Watch the progress fraction update, level up at eight, observe both bonus cases, and confirm that the final score can be lower than the peak record. |
-| Rotten and deadly fruit | Drain a partial bar to zero, then take a life on an additional rotten fruit. Verify deadly fruit deducts a life through a shield. |
+| Level and scoring | Watch fractional progress update, level up at `15`, and check the two streak counts and score multiplier. Confirm both best streaks appear in results and the final score can be lower than the peak record. |
+| Rotten and deadly fruit | Distinguish the bitten minus-marked fruit from fresh fruit and the skull while they move. Drain a partial bar to zero, then take a life on an additional rotten fruit. Verify deadly fruit deducts a life through a shield. |
 | Timer and pause | Verify the shield badge starts at `4s`, counts down, freezes during pause, and vanishes at expiry or after a damaging train hit. The train should throw the player even with a shield. |
 | Keyboard and focus | Exercise WASD, arrows, Enter, Escape, `M`, and `F`. Tab through title, pause, and results controls. Check focus moves to the expected action. |
 | Touch and orientation | Drag within the arena, then release or cancel the contact. Rotate between portrait and landscape and check the playfield, progress bar, active shield badge, and safe-area layout. |

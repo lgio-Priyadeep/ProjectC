@@ -6,7 +6,7 @@ type Graphics = Phaser.GameObjects.Graphics;
 export const palette = { lime: 0xdeff74, pink: 0xff789e, lilac: 0xbf9aff, amber: 0xffbf58, cyan: 0x83edff };
 export const tokenColor: Record<TokenKind, number> = {
   bao: 0xffd99c, berry: 0xff789e, citrus: 0xffbf58,
-  rotten: 0xb6a3cd, deadly: 0xff5d77, shield: palette.cyan,
+  rotten: 0xc5cb79, deadly: 0xff5d77, shield: palette.cyan,
 };
 
 function rect(g: Graphics, color: number, x: number, y: number, w: number, h: number, radius = 0, alpha = 1): void {
@@ -171,12 +171,20 @@ export function drawToken(g: Graphics, kind: TokenKind, x: number, y: number, s 
       line(g, 0xd9855d, x, y - 1 * s, x + Math.cos(angle) * 7.5 * s, y + (Math.sin(angle) * 7.5 - 1) * s, 1 * s, alpha);
     }
   } else if (kind === 'rotten') {
-    oval(g, 0x55416a, x, y + 2 * s, 26 * s, 22 * s, alpha);
-    oval(g, 0xb6a3cd, x - s, y - s, 23 * s, 20 * s, alpha);
-    line(g, 0xc69879, x - 2 * s, y - 7 * s, x + 3 * s, y - 13 * s, 2 * s, alpha);
-    oval(g, 0x332743, x + 8 * s, y - 1 * s, 9 * s, 9 * s, alpha);
-    line(g, 0x55416a, x - 8 * s, y + 3 * s, x - 2 * s, y + 5 * s, 1.7 * s, alpha);
-    oval(g, 0x795a91, x - 5 * s, y - 4 * s, 3 * s, 3 * s, alpha);
+    const bittenPeel = [
+      [-13, 0], [-10, -7], [-5, -10], [3, -10], [2, -6], [5, -4], [5, -1], [9, 1],
+      [13, 0], [12, 6], [7, 11], [-1, 12], [-8, 9], [-12, 5],
+    ].map(([dx, dy]) => ({ x: x + dx * s, y: y + dy * s }));
+    line(g, 0xb19372, x - 4 * s, y - 8 * s, x - 7 * s, y - 13 * s, 2.5 * s, alpha);
+    g.fillStyle(0x8f995d, alpha).fillPoints(bittenPeel, true);
+    g.lineStyle(2 * s, 0x332740, alpha).strokePoints(bittenPeel, true);
+    line(g, 0xd2ca85, x + 3 * s, y - 9 * s, x + 2 * s, y - 6 * s, 1.7 * s, alpha);
+    line(g, 0xd2ca85, x + 2 * s, y - 6 * s, x + 5 * s, y - 4 * s, 1.7 * s, alpha);
+    for (const [dx, dy, size] of [[-7, -4, 4], [-4, -7, 2], [6, 7, 4], [9, 4, 2], [-7, 6, 3]]) {
+      oval(g, 0x544058, x + dx * s, y + dy * s, size * s, size * s, alpha);
+    }
+    rect(g, 0x33302c, x - 8 * s, y - 2 * s, 14 * s, 7 * s, 2 * s, alpha);
+    rect(g, 0xfff5d4, x - 6 * s, y, 10 * s, 3 * s, 1 * s, alpha);
   } else if (kind === 'deadly') {
     g.fillStyle(0xb33057, alpha).fillTriangle(x, y - 16 * s, x - 15 * s, y + 7 * s, x + 15 * s, y + 7 * s);
     oval(g, 0x771e43, x, y + 3 * s, 25 * s, 24 * s, alpha);
