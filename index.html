@@ -18,6 +18,7 @@
           <span>PANTRY<span class="brand-accent"> PANIC</span></span>
         </div>
         <div class="toolbar" aria-label="Game options">
+          <button type="button" id="open-editor" class="text-button">Level editor</button>
           <button type="button" id="sound" class="icon-button" aria-label="Mute sound" title="Mute sound (M)"></button>
           <button type="button" id="pause" class="icon-button" aria-label="Pause game" title="Pause (Esc)" disabled></button>
           <button type="button" id="fullscreen" class="icon-button" aria-label="Enter fullscreen" title="Fullscreen (F)"></button>
@@ -27,16 +28,14 @@
       <main class="layout">
         <section class="cabinet" aria-label="Pantry Panic arcade game">
           <div class="hud" aria-label="Run statistics">
-            <div class="hud-stat"><span class="hud-label">Score</span><strong id="score" class="score-number">00000</strong></div>
+            <div class="hud-stat"><span class="hud-label">Score</span><strong id="score" class="score-number">0.00</strong></div>
             <div class="hud-stat level-stat">
               <span class="hud-label">Level</span>
-              <div class="level-readout">
-                <strong id="level">01</strong>
-                <div class="level-meter">
-                  <progress id="level-progress" aria-label="Progress toward the next level" aria-valuetext="0 of 15 fruit points" value="0" max="15"></progress>
-                  <span id="level-count" aria-hidden="true">0/15</span>
-                </div>
+              <div id="level-number" class="level-number" aria-hidden="true">
+                <span id="level" class="level-outline">1</span>
+                <span id="level-fill" class="level-fill">1</span>
               </div>
+              <progress id="level-progress" class="level-progress-accessible" aria-label="Level progress" aria-valuetext="Level 1, 0 of 15 fruit points" value="0" max="15"></progress>
             </div>
             <div class="hud-stat lives-stat">
               <div class="lives-label"><span class="hud-label">Lives</span><span id="active-shield" class="active-shield" role="img" aria-label="Shield active" hidden><span data-icon="shield" aria-hidden="true"></span><span id="shield-time" aria-hidden="true"></span></span></div>
@@ -52,11 +51,14 @@
             <div class="game-canvas" id="game-canvas" aria-label="Night market playfield"></div>
             <div class="arena-fade" aria-hidden="true"></div>
             <div class="arena-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-            <div id="streaks" class="streak-meter" role="group" aria-label="Current streaks and score multiplier" hidden>
-              <span id="global-streak">Global 0</span>
-              <span id="local-streak">Local 0</span>
-              <strong id="streak-multiplier">1×</strong>
+            <div id="arena-stats" class="arena-stats" role="group" aria-label="Sweep and last fruit" hidden>
+              <span id="sweep">Sweep 0</span>
+              <span id="fruit-streak" class="fruit-streak" role="group" aria-label="Fruit score multiplier" hidden>
+                <img id="last-fruit" class="fruit-sprite" alt="" />
+                <strong id="fruit-multiplier" hidden></strong>
+              </span>
             </div>
+            <div id="custom-objective" class="custom-objective" hidden></div>
             <div id="joystick" class="joystick" aria-hidden="true" hidden><span></span></div>
 
             <div class="overlay" id="menu" aria-labelledby="game-title">
@@ -86,11 +88,14 @@
                 <p class="eyebrow" id="record" hidden>New high score</p>
                 <h2 id="results-title">Game over</h2>
                 <div class="results-stats">
-                  <span>Score<strong id="final-score">0</strong></span>
+                  <span>Score<strong id="final-score">0.00</strong></span>
                   <span>Level<strong id="final-level">1</strong></span>
-                  <span>Best global streak<strong id="final-global-streak">0</strong></span>
-                  <span>Best local streak<strong id="final-local-streak">0</strong></span>
+                  <span>Best Sweep<strong id="final-sweep">0</strong></span>
                 </div>
+                <section class="favorite-fruits" id="favorite-fruits" aria-labelledby="favorite-fruits-title" hidden>
+                  <h3 id="favorite-fruits-title">Favorite fruit</h3>
+                  <ol id="favorite-fruit-ranking"></ol>
+                </section>
                 <button class="primary-button" id="again" type="button"><span data-icon="rotate"></span> Play again</button>
                 <button class="text-button" id="title-screen" type="button">Return to title</button>
               </div>
@@ -106,18 +111,18 @@
         <aside class="guide" aria-label="High score and gameplay help">
           <section class="panel best-panel" aria-labelledby="best-label">
             <div class="best-icon" data-icon="trophy" aria-hidden="true"></div>
-            <div><h2 id="best-label">High score</h2><strong class="best-number" id="best">00000</strong></div>
+            <div><h2 id="best-label">High score</h2><strong class="best-number" id="best">0.00</strong></div>
           </section>
 
           <section class="panel help-panel" aria-labelledby="help-label">
             <h2 id="help-label"><span data-icon="info" aria-hidden="true"></span>How to play</h2>
             <ul class="rules">
-              <li><span class="rule-art snack-art"><canvas data-art="bao" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Fill the level bar</h3><p>Earn 15 fruit points to level up. The largest fresh snacks are worth one fruit point each. Smaller snacks count for less.</p></div></li>
-              <li><span class="rule-art snack-art"><canvas data-art="berry" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Build streaks</h3><p>Every fresh snack adds to your global streak. Three in a row of the same flavor start a 1.2× score bonus. Each subsequent match adds 0.1×. Damage or bad fruit clears both streaks.</p></div></li>
+              <li><span class="rule-art snack-art"><canvas data-art="bao" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Fill the level number</h3><p>Earn 15 fruit points to level up. The largest fruit adds one fruit point, and smaller fruit adds less. Each larger size tier earns 25% more score.</p></div></li>
+              <li><span class="rule-art snack-art"><canvas data-art="berry" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Build streaks</h3><p>Every fresh snack adds to your Sweep. Three of the same flavor in a row multiply that pickup's score by 1.2×. Each extra match adds 0.1×. Train hits and bad fruit clear both streaks.</p></div></li>
               <li><span class="rule-art train-art"><canvas data-art="train" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Dodge trains</h3><p>Hits cost a life and send you flying. Watch the warning lanes.</p></div></li>
-              <li><span class="rule-art shield-art"><canvas data-art="shield" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Collect shields</h3><p>Block one train hit within four seconds. The impact still throws you.</p></div></li>
+              <li><span class="rule-art shield-art"><canvas data-art="shield" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Collect shields</h3><p>The ring drains over four seconds. A shield absorbs one damaging train hit. The impact still throws you.</p></div></li>
               <li><span class="rule-art deadly-art"><canvas data-art="deadly" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Avoid deadly fruit</h3><p>The skull fruit takes one life, even with a shield.</p></div></li>
-              <li><span class="rule-art rotten-art"><canvas data-art="rotten" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Skip rotten fruit</h3><p>The bitten fruit with the minus sign takes away 1.25 fruit points and up to 125 arcade points. An already-empty bar costs a life.</p></div></li>
+              <li><span class="rule-art rotten-art"><canvas data-art="rotten" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Skip rotten fruit</h3><p>Lose up to 1.25 fruit points and 1.25× the current largest fruit's base score. A rotten pickup at zero progress costs a life.</p></div></li>
             </ul>
           </section>
 
@@ -134,6 +139,136 @@
       </main>
       <p class="load-error" id="load-error" role="alert" hidden>The game couldn't load. Reload the page to try again.</p>
     </div>
+    <dialog id="level-editor" class="level-editor" aria-labelledby="editor-title">
+      <header class="editor-header">
+        <div>
+          <h2 id="editor-title">Level editor</h2>
+          <p id="editor-status" role="status"></p>
+        </div>
+        <div class="editor-actions">
+          <button id="editor-close" type="button">Close</button>
+          <button id="editor-play-wave" type="button" disabled>Playtest wave</button>
+          <button id="editor-play" class="primary-button" type="button" disabled>Playtest campaign</button>
+        </div>
+      </header>
+      <nav class="editor-section-nav" aria-label="Editor sections">
+        <button data-editor-section="map-title" type="button">Arena</button>
+        <button data-editor-section="timeline-title" type="button">Timeline</button>
+        <button data-editor-section="tasks-title" type="button">Mini-tasks</button>
+        <button data-editor-section="object-title" type="button">Inspector</button>
+      </nav>
+      <div class="editor-layout">
+        <section class="editor-map-panel" aria-labelledby="map-title">
+          <h3 id="map-title">Arena</h3>
+          <div class="editor-palette" role="group" aria-label="Placement tools"></div>
+          <div id="editor-map" class="editor-map" tabindex="0" role="group" aria-label="Arena layout" aria-describedby="editor-map-help">
+            <div id="editor-markers"></div>
+          </div>
+          <p id="editor-map-help">Choose a tool and click the arena, or focus it and use arrow keys and Enter. Player start and walls apply to the whole stage. Pickups and trains belong to the selected wave.</p>
+          <section class="editor-workbench" aria-labelledby="timeline-title">
+            <div class="editor-section-header">
+              <h3 id="timeline-title">Wave timeline</h3>
+              <label>Scale <select id="editor-timeline-scale"><option value="auto">Auto</option><option value="10">10 s</option><option value="30">30 s</option><option value="60">60 s</option><option value="120">120 s</option><option value="300">300 s</option></select></label>
+            </div>
+            <p class="editor-hint">Drag a slider to set an event’s start. Times start from the wave or the task that triggers the event.</p>
+            <div id="editor-timeline"></div>
+          </section>
+          <section class="editor-workbench" aria-labelledby="tasks-title">
+            <div class="editor-section-header"><h3 id="tasks-title">Mini-tasks</h3><button id="editor-add-task" type="button">Add task</button></div>
+            <p class="editor-hint">Tasks run in order. Finish them to clear a wave or unlock the boss switch. Missing a deadline restarts the wave’s events.</p>
+            <div id="editor-task-settings" hidden>
+              <div class="editor-task-fields">
+                <label>Task <select id="editor-task"></select></label>
+                <label>Task name <input id="editor-task-name" maxlength="48"></label>
+                <label>Objective <select id="editor-task-goal"><option value="reach">Reach a beacon</option><option value="collect">Collect snacks</option><option value="survive">Survive</option><option value="dodge">Dodge trains</option></select></label>
+                <label id="editor-task-amount-field"><span id="editor-task-amount-label">Target</span><input id="editor-task-amount" type="number" min="1" max="300" step="1"></label>
+                <label>Deadline (seconds, 0 for none)<input id="editor-task-deadline" type="number" min="0" max="300" step="0.1"></label>
+              </div>
+              <p id="editor-beacon-help" class="editor-hint" hidden>Choose <strong>Task beacon</strong> and place it on the map for this task.</p>
+              <div class="editor-actions">
+                <button id="editor-task-up" type="button">Earlier</button>
+                <button id="editor-task-down" type="button">Later</button>
+                <button id="editor-remove-task" type="button">Remove task</button>
+              </div>
+            </div>
+          </section>
+        </section>
+        <aside class="editor-inspector" aria-label="Campaign settings">
+          <section>
+            <div class="editor-section-header"><h3>Stages</h3><button id="editor-add-stage" type="button">Add stage</button></div>
+            <label>Stage <select id="editor-stage"></select></label>
+            <label>Stage name <input id="editor-stage-name" maxlength="48"></label>
+            <div class="editor-actions">
+              <button id="editor-stage-up" type="button">Earlier</button>
+              <button id="editor-stage-down" type="button">Later</button>
+              <button id="editor-remove-stage" type="button">Remove stage</button>
+            </div>
+          </section>
+          <section>
+            <div class="editor-section-header"><h3>Waves</h3><button id="editor-add-wave" type="button">Add wave</button></div>
+            <label>Wave <select id="editor-wave"></select></label>
+            <label>Wave name <input id="editor-wave-name" maxlength="48"></label>
+            <label>Goal
+              <select id="editor-goal">
+                <option value="survive">Survive</option>
+                <option value="collect">Collect fresh snacks</option>
+                <option value="boss">Boss phase</option>
+              </select>
+            </label>
+            <label><span id="editor-amount-label">Seconds to survive</span> <input id="editor-amount" type="number" min="1" max="300" step="1"></label>
+            <label id="editor-window-label" hidden>Switch open for (seconds) <input id="editor-window" type="number" min="1" max="60" step="0.5"></label>
+            <div id="editor-boss-fields" hidden>
+              <label>Delay before switch opens (seconds) <input id="editor-boss-delay" type="number" min="0" max="60" step="0.1"></label>
+              <label>Rest between attacks (seconds) <input id="editor-boss-rest" type="number" min="0" max="60" step="0.1"></label>
+              <label>Mini-tasks per boss phase <select id="editor-tasks-once"><option value="repeat">Repeat each attack</option><option value="once">Complete once</option></select></label>
+            </div>
+            <div class="editor-actions">
+              <button id="editor-wave-up" type="button">Earlier</button>
+              <button id="editor-wave-down" type="button">Later</button>
+              <button id="editor-duplicate-wave" type="button">Duplicate wave</button>
+              <button id="editor-remove-wave" type="button">Remove wave</button>
+            </div>
+          </section>
+          <section>
+            <h3 id="object-title">Placed objects</h3>
+            <label>Object <select id="editor-object"></select></label>
+            <div class="editor-position-fields">
+              <label>Position X (%) <input id="editor-position-x" type="number" min="0" max="100" step="0.1"></label>
+              <label>Position Y (%) <input id="editor-position-y" type="number" min="0" max="100" step="0.1"></label>
+            </div>
+            <div id="editor-spawn-fields" hidden>
+              <label>Trigger <select id="editor-trigger"></select></label>
+              <label>Delay after trigger (seconds) <input id="editor-time" type="number" min="0" max="300" step="0.1"></label>
+              <label>Spawn count <input id="editor-repeat-count" type="number" min="1" max="30" step="1"></label>
+              <label id="editor-repeat-interval-field" hidden>Time between spawns (seconds) <input id="editor-repeat-interval" type="number" min="0.1" max="300" step="0.1"></label>
+              <label id="editor-lifetime-field" hidden>Time on map (seconds, 0 for unlimited) <input id="editor-lifetime" type="number" min="0" max="300" step="0.1"></label>
+              <div id="editor-train-fields" hidden>
+                <label>Train travels
+                  <select id="editor-direction">
+                    <option value="right">Left to right</option><option value="left">Right to left</option>
+                    <option value="down">Top to bottom</option><option value="up">Bottom to top</option>
+                  </select>
+                </label>
+                <label>Warning (seconds) <input id="editor-warning" type="number" min="0" max="10" step="0.1"></label>
+                <label>Speed (arena units per second) <input id="editor-train-speed" type="number" min="50" max="900" step="1"></label>
+              </div>
+              <div id="editor-power-fields" hidden>
+                <label>Power-up name <input id="editor-power-name" maxlength="48"></label>
+                <label>Pickup color <input id="editor-power-color" type="color"></label>
+                <label>Effect <select id="editor-power-effect"><option value="haste">Speed boost</option><option value="slow">Slow trains</option><option value="guard">Train shield</option><option value="heal">Extra life</option></select></label>
+                <label id="editor-power-duration-field">Duration (seconds) <input id="editor-power-duration" type="number" min="0.5" max="120" step="0.1"></label>
+                <label id="editor-power-strength-field"><span id="editor-power-strength-label">Movement change (%)</span><input id="editor-power-strength" type="number" min="10" max="90" step="1"></label>
+              </div>
+            </div>
+            <div class="editor-actions">
+              <button id="editor-move-object" type="button">Move on map</button>
+              <button id="editor-duplicate-event" type="button" disabled>Duplicate event</button>
+              <button id="editor-remove-object" type="button">Remove object</button>
+            </div>
+          </section>
+        </aside>
+      </div>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

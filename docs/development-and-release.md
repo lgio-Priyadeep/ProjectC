@@ -1,12 +1,12 @@
 # Development and release
 
-[Developer documentation](../README.md#developer-documentation) · [Architecture](architecture.md) · [Testing and troubleshooting](testing.md)
+[Developer documentation](../README.md#developer-documentation) · [Architecture](architecture.md) · [Level editor guide](level-editor.md) · [Testing and troubleshooting](testing.md)
 
 The repository builds one web application. A static HTTPS host serves it directly. Capacitor copies the same assets into Android and iOS projects, where a system WebView runs the game. Web publication, asset synchronization, native compilation, and store distribution are separate release steps.
 
 ## Local setup
 
-Use Node.js `22.18.0` or newer and npm. Work from the repository root, which contains `package.json`. `npm ci` installs the locked dependency tree. The project has no required environment variables or server setup for local play.
+Use Node.js `22.18.0` or newer and npm. Run these commands from the repository root. `npm ci` installs the versions recorded in the lockfile. Local play needs only the Vite dev server.
 
 ```sh
 node --version
@@ -15,20 +15,20 @@ npm ci
 npm run dev
 ```
 
-Open the URL printed by Vite. The dev server binds to `127.0.0.1` and normally starts on port `5173`. The production preview server also binds to loopback and normally uses port `4173`. Native development tools are only needed to compile or run the platform apps. [Vite build and deploy guide](https://vite.dev/guide/static-deploy.html) · [Capacitor development workflow](https://capacitorjs.com/docs/basics/workflow)
+Open the URL printed by Vite. The dev and preview servers bind to `127.0.0.1` and default to ports `5173` and `4173`, respectively. Choose **Start game** for arcade or **Level editor** for authored campaigns. Use a stable URL and browser profile for the draft you want to keep. Localhost and HTTPS provide the secure browser context used to create mini-task IDs. Install the native toolchain for each platform you plan to build. [Editor setup and draft storage](level-editor.md#playtest-and-save) · [Vite 7 deployment guide](https://v7.vite.dev/guide/static-deploy) · [Capacitor 8 requirements](https://capacitorjs.com/docs/updating/8-0)
 
-### Locked tooling and libraries
+### Tooling and libraries
 
-| Dependency | Locked version | Use |
-| --- | --- | --- |
-| TypeScript | `5.9.3` | Type-checks source in strict mode and uses ES2022 as the configured target. |
-| Vite | `7.3.8` | Starts the dev server and builds static web assets. |
-| Phaser | `3.90.0` | Renders the playfield and runs the browser scene loop. |
-| Capacitor core, CLI, Android, and iOS | `8.6.3` | Runtime platform detection and native project synchronization. |
-| `lucide`, aliased to `lucide-static` | `0.468.0` | Bundled SVG markup for DOM controls. |
-| Fontsource Barlow Condensed, IBM Plex Mono, and Space Grotesk | `5.3.0` each | Bundled Latin font assets for headings, HUD, and text. |
+| Dependency | Use |
+| --- | --- |
+| TypeScript | Type-checks the source in strict mode with ES2022 as the configured target. |
+| Vite | Starts the dev server and builds static web assets. |
+| Phaser | Renders the playfield and runs the browser scene loop. |
+| Capacitor core, CLI, Android, and iOS | Detects the runtime platform and synchronizes the native projects. |
+| `lucide`, aliased to `lucide-static` | Bundles SVG markup for DOM controls. |
+| Fontsource Barlow Condensed, IBM Plex Mono, and Space Grotesk | Bundles Latin fonts for headings, HUD, and text. |
 
-[Package manifest](../package.json) · [Lockfile](../package-lock.json) · [TypeScript configuration](../tsconfig.json)
+Check the package manifest for the Node minimum, scripts, and dependency ranges. Check the lockfile for exact resolved versions. [Package manifest](../package.json) · [Lockfile](../package-lock.json) · [TypeScript configuration](../tsconfig.json)
 
 ### npm commands
 
@@ -36,12 +36,12 @@ Open the URL printed by Vite. The dev server binds to `127.0.0.1` and normally s
 | --- | --- | --- |
 | `npm ci` | Installs versions from the package lock. | `node_modules/` |
 | `npm run dev` | Serves source with Vite for local development. | Loopback development URL |
-| `npm test` | Runs the TypeScript model tests with Node's built-in runner. | Console results and exit status |
+| `npm test` | Runs the arcade and campaign model tests with Node's built-in runner. | Console results and exit status |
 | `npm run build` | Runs `tsc --noEmit`, then `vite build`, then `node scripts/build-offline.mjs`. | `dist/`, including `sw.js` |
 | `npm run preview` | Serves the last completed `dist/` build for local testing. | Loopback production-preview URL |
 | `npm run native:sync` | Runs the production build and then `cap sync`. | Bundled assets and updated project metadata in both native projects |
 
-For a repeatable preview on a separate origin, choose a fixed port.
+For a repeatable preview on a separate origin, choose a fixed port. Stop the dev or preview server with Ctrl+C when finished.
 
 ```sh
 npm run build
@@ -63,7 +63,7 @@ dist/
   sw.js
 ```
 
-For a general static host, point its publish directory to `dist/`. Expose `index.html` at the application root and serve JavaScript, CSS, JSON manifest, and fonts at their built paths. Use HTTPS for production service worker registration. `npm run preview` is the local check for these assets. [Vite static deployment](https://vite.dev/guide/static-deploy.html)
+For a general static host, point its publish directory to `dist/`. Expose `index.html` at the application root and serve JavaScript, CSS, the web manifest, and fonts at their built paths. Use HTTPS in production so the browser can register the service worker. Use `npm run preview` for local verification of arcade, campaign editing, and playtests. The release bundle includes the editor code. Drafts live in the user's origin and profile. [Vite 7 static deployment](https://v7.vite.dev/guide/static-deploy) · [Draft storage](architecture.md#local-persistence)
 
 ### Installability and offline caching
 
@@ -84,17 +84,16 @@ When testing a deployment upgrade, visit online so the browser can discover the 
 
 ## Existing private web release
 
-The current production build is published on ChatGPT Sites for the project owner. [Open Pantry Panic](https://pantry-panic-night-market.tealbatch5.chatgpt.site)
+Pantry Panic has an owner-only Site. Use Sites to match the live deployment to its saved version and source commit before recording a release. Local feature changes are available to hosted players after a deployment containing those changes succeeds. [Project history](project-history.md#current-release-status)
 
-[`.openai/hosting.json`](../.openai/hosting.json) declares `project_id` and `static.directory` with value `dist`. Keep the existing project identity when releasing updates. The local source workspace and the hosted source checkout can be separate, so a local build or commit alone does not update the deployed Site.
+Use the existing `project_id` and the `dist` static output directory from the hosting manifest. A release uses a pushed source revision and the archive built from that revision. [Hosting manifest](../.openai/hosting.json)
 
-1. Confirm the existing project's release and access state using the configured Site tooling. Preserve its audience and obtain scoped repository write access when needed.
-2. Reconcile the publication checkout with the latest hosted source. Use a writable staging checkout on Windows when the working directory's Git metadata is read-only. Preserve the hosted history.
-3. Stage the intended source files. Confirm tests and the production build succeed and that the staged source corresponds to the build output. Use the Site source workflow to package and push that exact revision. Supply short-lived credentials through the workflow input and keep them out of Git, artifacts, logs, and the documentation.
-4. Save and deploy the pushed commit and its matching static archive using the current audience settings. A deployment that is pending or publishing needs a terminal status check before it can be treated as live.
-5. Open the production URL and confirm the expected build. Retain the source commit and release reference for any future investigation or rollback.
+1. Confirm the Site's access and release state. Use scoped repository access for the existing Site and reconcile the release checkout with hosted history. Use a writable staging checkout if Git metadata is read-only.
+2. Run the model tests and build from the intended source. Use the Sites source workflow to push that revision and package its `dist/` output. Supply scoped credentials through the workflow's private input.
+3. Use the Sites owner-only save and deploy operation with the verified commit and its matching archive. If that operation is unavailable, save the version and then use the private deployment operation for the saved version.
+4. Check the status until it reaches a terminal result. After success, smoke-test the expected features at the production URL and record the Site version, source commit, access, date, and checks in project history.
 
-Use the installed Sites `site-workflow.mjs` helper where that tooling is available. It receives the project ID as an argument and takes the credential, optional opening result, ordered build commands, and an absolute archive destination in a JSON object on standard input. For a build already completed from the same source, omit duplicate build commands. The helper prepares the archive and verifies the pushed commit. Do not substitute a different archive after the source revision is saved. [Published milestones](project-history.md#web-release-history)
+Where installed, run the Sites source helper as `node <plugin-root>/scripts/site-workflow.mjs --project-id <project_id>`. Pass `credential`, `source` if available, remaining `commands` as ordered argument arrays, and an absolute `archivePath` in the JSON input. Use the commit and archive it returns together. [Published milestones](project-history.md#web-release-history)
 
 ## Native synchronization
 
@@ -103,7 +102,7 @@ The checked-in Capacitor configuration uses app ID `com.pantrypanic.arcade`, dis
 - Android uses `android/app/src/main/assets/public/`.
 - iOS uses `ios/App/App/public/`.
 
-Make source changes in `src/`, `index.html`, or `public/`. Native asset folders are copies and are overwritten by sync. Capacitor also manages the relevant platform dependency and generated plugin settings. In the native app, bundled files provide the game assets locally and the web service worker is bypassed. The native shells therefore still need a build and install to pick up newly synced assets. [Capacitor workflow](https://capacitorjs.com/docs/basics/workflow) · [Project configuration](../capacitor.config.ts)
+Make game changes in `src/`, `index.html`, or `public/`. Sync overwrites the native asset copies and updates relevant Capacitor dependency and plugin settings. The native WebViews load packaged files directly. After sync, rebuild and install each affected native app to test the new assets. [Project configuration](../capacitor.config.ts)
 
 ### Android build
 
@@ -116,7 +115,7 @@ Make source changes in `src/`, `index.html`, or `public/`. Native asset folders 
 | Java source and target compatibility | `21` | [Generated Capacitor Gradle configuration](../android/app/capacitor.build.gradle) |
 | Native version | `versionName` `1.0`, `versionCode` `1` | [App Gradle configuration](../android/app/build.gradle) |
 
-Install Android Studio and SDK Platform 36 for the configured build. For Capacitor 8 the upstream baseline is Android Studio `2025.2.1` or later. Configure Gradle to use a JDK appropriate for the checked-in Java 21 settings. For the command line, check the JDK used by the wrapper. [Capacitor Android environment setup](https://capacitorjs.com/docs/getting-started/environment-setup#android-requirements)
+Install Android Studio and SDK Platform 36 for the configured build. Capacitor 8 requires Android Studio `2025.2.1` or newer. Configure the Gradle JDK for the checked-in Java 21 settings and verify the wrapper's JVM with `gradlew --version`. [Capacitor 8 Android requirements](https://capacitorjs.com/docs/updating/8-0#upgrade-android-studio)
 
 ```sh
 npm run native:sync
@@ -143,9 +142,9 @@ For store distribution, set the release signing configuration and version, build
 | Bundle identifier | `com.pantrypanic.arcade` | [Xcode project settings](../ios/App/App.xcodeproj/project.pbxproj) |
 | Deployment target | iOS `15.0` | [Xcode project settings](../ios/App/App.xcodeproj/project.pbxproj) |
 | Native version | Marketing version `1.0`, build `1` | [Xcode project settings](../ios/App/App.xcodeproj/project.pbxproj) |
-| Swift Package Manager | Capacitor package pinned to `8.6.3`, Swift tools `5.9` | [Generated package manifest](../ios/App/CapApp-SPM/Package.swift) |
+| Swift Package Manager | Swift tools `5.9` and an exact Capacitor pin | [Generated package manifest](../ios/App/CapApp-SPM/Package.swift) |
 
-Use a Mac with Xcode and its command-line tools. Capacitor 8's upstream minimum is Xcode `26.0`. This project uses Swift Package Manager. Open the `App` target, let Xcode resolve its package, choose a simulator or device, and use Xcode's Run action. [Capacitor iOS environment setup](https://capacitorjs.com/docs/getting-started/environment-setup#ios-requirements)
+Use a Mac with Xcode and its command-line tools. Capacitor 8 requires Xcode `26.0` or newer. Open the `App` target, let Swift Package Manager resolve its dependencies, choose a simulator or device, and use Xcode's Run action. [Capacitor 8 iOS requirements](https://capacitorjs.com/docs/updating/8-0#upgrade-xcode)
 
 ```sh
 npm run native:sync
@@ -159,3 +158,11 @@ The iOS app uses the `Main` and `LaunchScreen` storyboards. The launch screen us
 Treat `dist/`, `node_modules/`, browser session data, and native copied web assets as generated local material. Keep the lockfile, app source, testing fixtures, build scripts, native project configuration, and original icon assets with the source. Android local SDK paths and signing material and iOS signing credentials belong to the developer or release environment. The installed Site helper and its credentials likewise belong to the release environment.
 
 Use the [test and verification matrix](testing.md#release-verification) to distinguish a synced Capacitor shell from a compiled, installed, device-tested native app.
+
+## Keeping the docs current
+
+- For scoring, pickup, or level changes, update the gameplay reference. Update the README and the in-game guide when the player-facing rules change. [Gameplay reference](gameplay.md) · [In-game guide](../index.html)
+- For campaign schema, editor controls, or task and boss timing changes, update the editor guide, the authored campaign rules, and the applicable regression and browser checks. Keep older saved drafts in the QA plan when changing storage. [Level editor guide](level-editor.md) · [Campaign rules](gameplay.md#authored-campaigns) · [Editor browser checks](testing.md#level-editor-and-campaign-playtests)
+- For HUD, controls, rendering, or storage changes, update the architecture and the affected browser checks. [Architecture](architecture.md) · [Browser testing](testing.md#browser-testing)
+- For toolchain, build, offline, or native packaging changes, update this guide and the relevant verification steps. Refer to the manifest, lockfile, and platform files for their current settings. [Release verification](testing.md#release-verification)
+- For a publication, record the verified Site version, commit, date, and access in project history. Record native sync, compilation, and installation results when each check runs. [Project history](project-history.md)

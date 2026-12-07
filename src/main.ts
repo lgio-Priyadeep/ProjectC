@@ -19,15 +19,22 @@ import TrophyIcon from 'lucide/icons/trophy.svg?raw';
 import VolumeIcon from 'lucide/icons/volume-2.svg?raw';
 import MutedIcon from 'lucide/icons/volume-x.svg?raw';
 import { GameInput } from './game/input.ts';
-import { FRUIT_PER_LEVEL, FRUIT_POINT_SCALE, type Round, type RoundEvent } from './game/round.ts';
+import { mountEditor } from './editor.ts';
+import type { Campaign } from './game/campaign.ts';
+import { FLAVORS, formatScore, FRUIT_PER_LEVEL, FRUIT_POINT_SCALE, type Flavor, type Round, type RoundEvent } from './game/round.ts';
 import type { MarketScene } from './game/scene.ts';
 import { GameSound } from './game/sound.ts';
 import './style.css';
 
 type Screen = 'menu' | 'running' | 'paused' | 'results';
 
-const BEST_KEY = 'pantry-panic.best.v2';
+const BEST_KEY = 'pantry-panic.best.v3';
 const MUTE_KEY = 'pantry-panic.muted.v1';
+const LEVEL_FULL_SECONDS = 0.16;
+const LEVEL_RESET_SECONDS = 0.26;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const flavorNames: Record<Flavor, string> = { bao: 'Bao', berry: 'Berry', citrus: 'Citrus' };
+const fruitSprites = new Map<Flavor, string>();
 const icons: Record<string, string> = {
   gamepad: GamepadIcon, info: InfoIcon, minimize: MinimizeIcon, pause: PauseIcon,
   play: PlayIcon, rotate: RotateIcon, shield: ShieldIcon, trophy: TrophyIcon,
@@ -51,7 +58,10 @@ let best = Number.isSafeInteger(storedBest) && storedBest > 0 ? storedBest : 0;
 let bestAtStart = best;
 let state: Screen = 'menu';
 let scene: MarketScene | undefined;
+let playtest: Campaign | undefined;
+let playtestScope: 'campaign' | 'wave' = 'campaign';
 let lastLives = -1;
+let levelUpDisplay: { round: Round; previousLevel: number; startedAt: number } | undefined;
 
 const cabinet = document.querySelector<HTMLElement>('.cabinet')!;
 const arena = element('arena');
@@ -59,20 +69,25 @@ const gameCanvas = element('game-canvas');
 const menu = element('menu');
 const paused = element('paused');
 const results = element('results');
-const streaks = element('streaks');
-const globalStreak = element('global-streak');
-const localStreak = element('local-streak');
-const streakMultiplier = element('streak-multiplier');
+const arenaStats = element('arena-stats');
+const sweepLabel = element('sweep');
+const fruitStreak = element('fruit-streak');
+const lastFruit = element<HTMLImageElement>('last-fruit');
+const fruitMultiplier = element('fruit-multiplier');
+const favoriteFruits = element('favorite-fruits');
+const favoriteFruitRanking = element('favorite-fruit-ranking');
 const scoreLabel = element('score');
+const levelNumber = element('level-number');
 const levelLabel = element('level');
+const levelFill = element('level-fill');
 const levelProgress = element<HTMLProgressElement>('level-progress');
-const levelCount = element('level-count');
 const bestLabel = element('best');
 const livesLabel = element('lives');
 const activeShield = element('active-shield');
 const shieldTime = element('shield-time');
 const elapsedLabel = element('elapsed');
 const status = element('arena-status');
+const customObjective = element('custom-objective');
 const pauseButton = element<HTMLButtonElement>('pause');
 const fullscreenPause = element<HTMLButtonElement>('fullscreen-pause');
 const soundButton = element<HTMLButtonElement>('sound');
@@ -82,6 +97,11 @@ const resumeButton = element<HTMLButtonElement>('resume');
 const retryButton = element<HTMLButtonElement>('again');
 const input = new GameInput(gameCanvas, element('joystick'), () => state === 'running');
 const sound = new GameSound(readPreference(MUTE_KEY) === 'true');
+const editor = mountEditor((campaign, scope) => {
+  playtest = campaign;
+  playtestScope = scope;
+  start();
+});
 
 gameCanvas.tabIndex = -1;
 levelProgress.max = FRUIT_PER_LEVEL;
@@ -113,15 +133,46 @@ function updateText(node: HTMLElement, value: string): void {
   if (node.textContent !== value) node.textContent = value;
 }
 
-function showRound(round: Round): void {
-  updateText(scoreLabel, digits(round.score, 5));
-  updateText(levelLabel, digits(round.level, 2));
+function showFruitSprite(image: HTMLImageElement, flavor: Flavor): void {
+  image.alt = flavorNames[flavor];
+  image.src = fruitSprites.get(flavor)!;
+}
+
+function showLevelProgress(round: Round): void {
   const fruitProgress = round.levelProgressHundredths / FRUIT_POINT_SCALE;
-  if (levelProgress.value !== fruitProgress) {
-    levelProgress.value = fruitProgress;
-    levelProgress.setAttribute('aria-valuetext', `${fruitProgress} of ${FRUIT_PER_LEVEL} fruit points`);
-    updateText(levelCount, `${fruitProgress}/${FRUIT_PER_LEVEL}`);
+  if (levelProgress.value !== fruitProgress) levelProgress.value = fruitProgress;
+  const accessibleProgress = `Level ${round.level}, ${fruitProgress} of ${FRUIT_PER_LEVEL} fruit points`;
+  if (levelProgress.getAttribute('aria-valuetext') !== accessibleProgress) {
+    levelProgress.setAttribute('aria-valuetext', accessibleProgress);
   }
+
+  let visualLevel = round.level;
+  let fill = fruitProgress / FRUIT_PER_LEVEL;
+  if (levelUpDisplay) {
+    const elapsed = round.seconds - levelUpDisplay.startedAt;
+    if (levelUpDisplay.round !== round || round.ended || reducedMotion.matches || elapsed >= LEVEL_RESET_SECONDS) {
+      levelUpDisplay = undefined;
+    } else if (elapsed < LEVEL_FULL_SECONDS) {
+      visualLevel = levelUpDisplay.previousLevel;
+      fill = 1;
+    } else {
+      fill = 0;
+    }
+  }
+  const number = String(visualLevel);
+  updateText(levelLabel, number);
+  updateText(levelFill, number);
+  const fillPercent = `${fill * 100}%`;
+  if (levelNumber.style.getPropertyValue('--level-fill') !== fillPercent) {
+    levelNumber.style.setProperty('--level-fill', fillPercent);
+  }
+}
+
+function showRound(round: Round): void {
+  customObjective.hidden = !round.campaign || state !== 'running';
+  updateText(customObjective, [round.objective, round.activePowers].filter(Boolean).join(' · '));
+  updateText(scoreLabel, formatScore(round.score));
+  showLevelProgress(round);
   if (round.lives !== lastLives) {
     lastLives = round.lives;
     livesLabel.setAttribute('aria-label', `${round.lives} ${round.lives === 1 ? 'life' : 'lives'} remaining`);
@@ -144,17 +195,17 @@ function showRound(round: Round): void {
 
   const seconds = Math.floor(round.seconds);
   updateText(elapsedLabel, `${digits(Math.floor(seconds / 60), 2)}:${digits(seconds % 60, 2)}`);
-  streaks.hidden = state !== 'running';
-  updateText(globalStreak, `Global ${round.globalStreak}`);
-  const flavor = round.localFlavor;
-  const flavorName = flavor ? ` ${flavor[0].toUpperCase()}${flavor.slice(1)}` : '';
-  updateText(localStreak, `Local ${round.localStreak}${flavorName}`);
-  updateText(streakMultiplier, `${round.localMultiplierTenths / 10}×`);
+  updateText(sweepLabel, `Sweep ${round.globalStreak}`);
+  fruitStreak.hidden = round.lastFruit === null;
+  if (round.lastFruit && lastFruit.alt !== flavorNames[round.lastFruit]) showFruitSprite(lastFruit, round.lastFruit);
+  const multiplierTenths = round.localMultiplierTenths;
+  fruitMultiplier.hidden = multiplierTenths <= 10;
+  if (multiplierTenths > 10) updateText(fruitMultiplier, `${multiplierTenths / 10}×`);
 
-  if (round.peakScore > best) {
+  if (!round.campaign && round.peakScore > best) {
     best = round.peakScore;
     savePreference(BEST_KEY, String(best));
-    updateText(bestLabel, digits(best, 5));
+    updateText(bestLabel, formatScore(best));
   }
 }
 
@@ -164,7 +215,11 @@ function showScreen(next: Screen, focus = true): void {
   menu.hidden = next !== 'menu';
   paused.hidden = next !== 'paused';
   results.hidden = next !== 'results';
-  streaks.hidden = next !== 'running';
+  arenaStats.hidden = next !== 'running';
+  customObjective.hidden = next !== 'running' || !playtest;
+  for (const id of ['quit', 'title-screen']) {
+    element(id).textContent = playtest ? 'Back to editor' : 'Return to title';
+  }
   const allowPause = next === 'paused' || next === 'running';
   const pauseLabel = next === 'paused' ? 'Resume game' : 'Pause game';
   for (const button of [pauseButton, fullscreenPause]) {
@@ -186,7 +241,7 @@ function start(): void {
   sound.unlock();
   sound.play('start');
   showScreen('running');
-  scene.startRound();
+  scene.startRound(playtest);
 }
 
 function pause(): void {
@@ -204,12 +259,16 @@ function resume(): void {
 }
 
 function showTitle(): void {
+  const returnToEditor = Boolean(playtest);
+  playtest = undefined;
   input.clear();
   showScreen('menu');
   scene?.showTitle();
+  if (returnToEditor) editor.show();
 }
 
 function confirm(): void {
+  if (editor.open) return;
   if (state === 'menu' || state === 'results') start();
   if (state === 'paused') resume();
 }
@@ -233,26 +292,48 @@ async function toggleFullscreen(): Promise<void> {
 }
 
 function onEvent(event: RoundEvent): void {
-  if (event.kind === 'end' && scene) {
+  if (event.kind === 'level-up' && scene && !reducedMotion.matches) {
+    levelUpDisplay = { round: scene.round, previousLevel: event.level - 1, startedAt: scene.round.seconds };
+  }
+  if ((event.kind === 'end' || event.kind === 'campaign-clear') && scene) {
     const { round } = scene;
     showRound(round);
     scene.setRunning(false);
     input.clear();
     const record = element('record');
-    record.hidden = round.peakScore <= bestAtStart;
-    record.textContent = `New high score · ${round.peakScore}`;
-    element('final-score').textContent = String(round.score);
+    record.hidden = Boolean(round.campaign) || round.peakScore <= bestAtStart;
+    element('results-title').textContent = round.campaignCleared
+      ? playtestScope === 'wave' ? 'Wave cleared' : 'Campaign cleared'
+      : 'Game over';
+    record.textContent = `New high score · ${formatScore(round.peakScore)}`;
+    element('final-score').textContent = formatScore(round.score);
     element('final-level').textContent = String(round.level);
-    element('final-global-streak').textContent = String(round.bestGlobalStreak);
-    element('final-local-streak').textContent = String(round.bestLocalStreak);
+    element('final-sweep').textContent = String(round.bestGlobalStreak);
+    const ranking = round.favoriteFruits;
+    favoriteFruits.hidden = ranking.length === 0;
+    favoriteFruitRanking.replaceChildren(...ranking.map(({ flavor, count }) => {
+      const entry = document.createElement('li');
+      const sprite = document.createElement('img');
+      sprite.className = 'fruit-sprite';
+      showFruitSprite(sprite, flavor);
+      entry.append(sprite, ` (${count})`);
+      return entry;
+    }));
     showScreen('results');
   }
-  if (event.kind === 'rotten' && event.lifeLost) sound.play('deadly');
+  if (event.kind === 'campaign-clear') sound.play('level-up');
+  else if (event.kind === 'powerup' || event.kind === 'task-complete') sound.play('shield');
+  else if (event.kind === 'task-restart') sound.play('rotten');
+  else if (event.kind === 'rotten' && event.lifeLost) sound.play('deadly');
   else if (event.kind === 'train-impact' && event.outcome === 'shield-broken') sound.play('shield-break');
-  else sound.play(event.kind === 'snack' && event.multiplierTenths > 10 ? 'combo' : event.kind);
+  else if (!('label' in event)) sound.play(event.kind === 'snack' && event.multiplierTenths > 10 ? 'combo' : event.kind);
 }
 
 startButton.addEventListener('click', start);
+element('open-editor').addEventListener('click', () => {
+  pause();
+  editor.show();
+});
 retryButton.addEventListener('click', start);
 resumeButton.addEventListener('click', resume);
 element('quit').addEventListener('click', showTitle);
@@ -267,6 +348,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) pause
 window.addEventListener('blur', pause);
 window.addEventListener('pagehide', pause);
 document.addEventListener('keydown', (event) => {
+  if (editor.open) return;
   if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   if (event.code === 'Enter' && !(event.target instanceof HTMLButtonElement)) {
     event.preventDefault();
@@ -283,22 +365,33 @@ function pollGamepad(): void {
   requestAnimationFrame(pollGamepad);
 }
 
-bestLabel.textContent = digits(best, 5);
+bestLabel.textContent = formatScore(best);
 showSound();
 showFullscreen();
 showScreen('menu', false);
 
 void import('./game/scene.ts').then(({ createGame }) => {
+  const fruitCanvases = FLAVORS.map((flavor) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 56;
+    canvas.dataset.art = flavor;
+    return { flavor, canvas };
+  });
   createGame({
     parent: gameCanvas,
-    thumbnails: document.querySelectorAll<HTMLCanvasElement>('#mascot, canvas[data-art]'),
+    thumbnails: [
+      ...document.querySelectorAll<HTMLCanvasElement>('#mascot, canvas[data-art]'),
+      ...fruitCanvases.map(({ canvas }) => canvas),
+    ],
     input: () => input.read(),
     onEvent,
     onFrame: showRound,
     onReady: (ready) => {
       scene = ready;
+      for (const { flavor, canvas } of fruitCanvases) fruitSprites.set(flavor, canvas.toDataURL());
       showRound(scene.round);
       startButton.disabled = false;
+      editor.enablePlaytest();
       requestAnimationFrame(pollGamepad);
     },
   });

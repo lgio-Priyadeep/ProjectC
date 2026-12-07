@@ -1,12 +1,13 @@
 import Phaser from 'phaser';
-import { drawMarket, drawPlayer, drawShieldAura, drawToken, drawTrain, palette, tokenColor } from './art.ts';
-import { FIELD_HEIGHT, NARROW_FIELD, Round, WIDE_FIELD, type Point, type RoundEvent, type TokenKind } from './round.ts';
+import { drawMarket, drawPlayer, drawShieldTimer, drawToken, drawTrain, palette, tokenColor } from './art.ts';
+import { CUSTOM_WIDTH, POWER_COLORS, TARGET_RADIUS, WALL_SIZE, type Campaign } from './campaign.ts';
+import { FIELD_HEIGHT, formatScore, NARROW_FIELD, Round, SHIELD_DURATION, WIDE_FIELD, type Point, type RoundEvent, type TokenKind } from './round.ts';
 
 const TICK = 1 / 60;
 
 interface SceneOptions {
   parent: HTMLElement;
-  thumbnails: NodeListOf<HTMLCanvasElement>;
+  thumbnails: readonly HTMLCanvasElement[];
   input: () => Point;
   onEvent: (event: RoundEvent) => void;
   onFrame: (round: Round) => void;
@@ -57,8 +58,8 @@ export class MarketScene extends Phaser.Scene {
     this.options.onReady(this);
   }
 
-  startRound(): void {
-    this.reset(false);
+  startRound(campaign?: Campaign): void {
+    this.reset(false, campaign);
     this.running = true;
   }
 
@@ -98,20 +99,28 @@ export class MarketScene extends Phaser.Scene {
     this.options.onFrame(this.round);
   }
 
-  private reset(preview: boolean): void {
-    this.round = new Round(this.width);
+  private reset(preview: boolean, campaign?: Campaign): void {
+    this.round = new Round(this.measureWidth(campaign), Math.random, campaign);
     this.preview = preview;
     this.accumulator = 0;
     this.particles = [];
     for (const popup of this.popups) popup.text.destroy();
     this.popups = [];
+    this.resizeField();
     this.options.onFrame(this.round);
+  }
+
+  private measureWidth(campaign?: Campaign): number {
+    if (campaign) return CUSTOM_WIDTH;
+    const { clientWidth, clientHeight } = this.options.parent;
+    if (!clientWidth || !clientHeight) return this.width;
+    return Math.round(Phaser.Math.Clamp(clientWidth / clientHeight * FIELD_HEIGHT, NARROW_FIELD, WIDE_FIELD));
   }
 
   private resizeField(): void {
     const { clientWidth, clientHeight } = this.options.parent;
     if (clientWidth === 0 || clientHeight === 0) return;
-    const width = Math.round(Phaser.Math.Clamp(clientWidth / clientHeight * FIELD_HEIGHT, NARROW_FIELD, WIDE_FIELD));
+    const width = this.measureWidth(this.round.campaign);
     if (width !== this.width) {
       this.width = width;
       this.round.resize(width);
@@ -167,16 +176,42 @@ export class MarketScene extends Phaser.Scene {
     }
 
     const scale = this.round.sizeMultiplier;
+    for (const wall of this.round.walls) {
+      const x = wall.x - WALL_SIZE / 2;
+      const y = wall.y - WALL_SIZE / 2;
+      g.fillStyle(0x30243a).fillRoundedRect(x, y, WALL_SIZE, WALL_SIZE, 4);
+      g.lineStyle(2, 0xa07eae).strokeRoundedRect(x, y, WALL_SIZE, WALL_SIZE, 4);
+      g.lineStyle(2, 0x745680).lineBetween(x + 9, y + 9, x + WALL_SIZE - 9, y + WALL_SIZE - 9);
+      g.lineBetween(x + WALL_SIZE - 9, y + 9, x + 9, y + WALL_SIZE - 9);
+    }
+    const bossSwitch = this.round.bossSwitch;
+    if (bossSwitch) {
+      const color = this.round.switchOpen ? palette.lime : palette.pink;
+      g.fillStyle(0x21182d).fillCircle(bossSwitch.x, bossSwitch.y, TARGET_RADIUS);
+      g.lineStyle(3, color).strokeCircle(bossSwitch.x, bossSwitch.y, TARGET_RADIUS);
+      g.fillStyle(color).fillCircle(bossSwitch.x, bossSwitch.y, 6);
+    }
+    const beacon = this.round.taskBeacon;
+    if (beacon) {
+      g.fillStyle(0x21182d, 0.75).fillCircle(beacon.x, beacon.y, TARGET_RADIUS);
+      g.lineStyle(3, palette.cyan).strokeCircle(beacon.x, beacon.y, TARGET_RADIUS);
+      g.lineStyle(1, palette.cyan).strokeCircle(beacon.x, beacon.y, 8);
+    }
     for (const train of this.round.trains) drawTrain(g, train, this.width, scale);
     for (const token of this.round.tokens) {
       const alpha = Math.min(1, token.age / 0.22, (token.ttl - token.age) / 0.65);
       const entryScale = 0.78 + Math.min(1, token.age / 0.24) * 0.22;
-      drawToken(g, token.kind, token.x, token.y, this.round.tokenScale(token) * entryScale, alpha);
+      if (token.kind === 'powerup') {
+        const color = Number.parseInt((token.power.color ?? POWER_COLORS[token.power.effect]).slice(1), 16);
+        g.fillStyle(0x21182d, alpha).fillCircle(token.x, token.y, 15);
+        g.lineStyle(3, color, alpha).strokeCircle(token.x, token.y, 15);
+        g.lineBetween(token.x - 6, token.y, token.x + 6, token.y).lineBetween(token.x, token.y - 6, token.x, token.y + 6);
+      } else drawToken(g, token.kind, token.x, token.y, this.round.tokenScale(token) * entryScale, alpha);
     }
-    const { player, trainRecovery, rottenFlash, shielded } = this.round;
+    const { player, trainRecovery, rottenFlash, shielded, shieldTime } = this.round;
     const radius = this.round.playerRadius;
     const walk = Math.hypot(player.vx, player.vy) > 35 && !this.reduceMotion;
-    if (shielded) drawShieldAura(g, player.x, player.y, radius);
+    if (shielded) drawShieldTimer(g, player.x, player.y, radius, shieldTime / SHIELD_DURATION);
     if (!shielded && trainRecovery > 0) g.lineStyle(2, palette.pink, 0.6 * trainRecovery / 1.35).strokeCircle(player.x, player.y, radius + 6);
     drawPlayer(g, player.x, player.y, radius, player.facing, walk ? time * 18 * this.round.speedMultiplier : 0, rottenFlash > 0);
     for (const particle of this.particles) {
@@ -198,23 +233,29 @@ export class MarketScene extends Phaser.Scene {
       return;
     }
 
-    if (event.kind === 'end') return;
+    if (event.kind === 'end' || event.kind === 'campaign-clear') return;
+    if (event.kind === 'powerup' || event.kind === 'task-complete' || event.kind === 'task-restart') {
+      this.popup(this.width / 2, 112, event.label, event.kind === 'task-restart' ? palette.pink : palette.cyan, true);
+      return;
+    }
     if (event.kind === 'level-up') {
-      this.popup(this.width / 2, 112, `Level ${event.level}  +${event.points}`, palette.lime, true, 1.25);
+      this.popup(this.width / 2, 112, `Level ${event.level}`, palette.lime, true, 1.25);
       if (!this.reduceMotion) this.burst(this.round.player.x, this.round.player.y, palette.lime, 24);
       return;
     }
+    if (!('token' in event)) return;
     const { x, y, kind } = event.token;
+    if (kind === 'powerup') return;
     const boosted = event.kind === 'snack' && event.multiplierTenths > 10;
     const color = boosted ? palette.lime : tokenColor[kind];
     if (!this.reduceMotion) this.burst(x, y, color, boosted || event.kind === 'deadly' ? 13 : 6);
+    if (event.kind === 'snack') return;
 
     switch (event.kind) {
-      case 'snack': this.popup(x, y, boosted ? `+${event.points} · ${event.multiplierTenths / 10}×` : `+${event.points}`, color, boosted); break;
       case 'rotten': {
-        const points = event.pointsLost ? `−${event.pointsLost}` : '';
-        const label = event.lifeLost ? [points, '−1 life'].filter(Boolean).join(' · ') : points || 'Progress lost';
-        this.popup(x, y, label, event.lifeLost ? palette.pink : color, event.lifeLost);
+        const points = event.pointsLost ? `−${formatScore(event.pointsLost)}` : '';
+        const label = event.lifeLost ? [points, '−1 life'].filter(Boolean).join(' · ') : points;
+        if (label) this.popup(x, y, label, event.lifeLost ? palette.pink : color, event.lifeLost);
         break;
       }
       case 'deadly': this.popup(x, y, '−1 life', color, true); break;

@@ -38,6 +38,7 @@ Thumbs.db
 Desktop.ini
 .idea/
 .agent-browser/
+.openai/
 
 # Local Sites checkouts and release archives
 /.sites-checkout/

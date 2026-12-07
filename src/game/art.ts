@@ -203,9 +203,12 @@ export function drawToken(g: Graphics, kind: TokenKind, x: number, y: number, s 
   }
 }
 
-export function drawShieldAura(g: Graphics, x: number, y: number, radius: number): void {
-  oval(g, palette.cyan, x, y, (radius + 9) * 2, (radius + 9) * 2, 0.12);
-  g.lineStyle(2, palette.cyan, 0.83).strokeCircle(x, y, radius + 8);
+export function drawShieldTimer(g: Graphics, x: number, y: number, radius: number, fraction: number): void {
+  const ringRadius = radius + 9;
+  const startAngle = -Math.PI / 2;
+  g.lineStyle(3, palette.cyan, 0.22).strokeCircle(x, y, ringRadius);
+  g.lineStyle(3, palette.cyan, 0.95).beginPath();
+  g.arc(x, y, ringRadius, startAngle, startAngle + fraction * 2 * Math.PI).strokePath();
 }
 
 export function drawTrain(g: Graphics, train: Train, width: number, scale = 1): void {

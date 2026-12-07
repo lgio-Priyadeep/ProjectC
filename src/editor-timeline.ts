@@ -1,0 +1,89 @@
+import { POWER_NAMES, type Spawn, type Wave } from './game/campaign.ts';
+
+export function eventName(spawn: Spawn): string {
+  if (spawn.kind === 'powerup') return spawn.power.label || POWER_NAMES[spawn.power.effect];
+  if (spawn.kind === 'train') return `Train ${{ up: '↑', down: '↓', left: '←', right: '→' }[spawn.direction]}`;
+  if (spawn.kind === 'deadly') return 'Deadly fruit';
+  if (spawn.kind === 'rotten') return 'Rotten fruit';
+  return spawn.kind[0].toUpperCase() + spawn.kind.slice(1);
+}
+
+export function renderTimeline(
+  container: HTMLElement,
+  wave: Wave,
+  selection: string,
+  scale: string,
+  choose: (index: number) => void,
+  retime: (index: number, at: number) => void,
+): void {
+  if (!wave.spawns.length) {
+    container.textContent = 'Place a pickup, train, or power-up to add its first event.';
+    return;
+  }
+
+  const latest = Math.max(...wave.spawns.map((event) => event.at + ((event.count ?? 1) - 1) * (event.every ?? 1)));
+  const extent = scale === 'auto' ? Math.max(10, Math.min(300, Math.ceil(latest / 5) * 5)) : Number(scale);
+  const ruler = document.createElement('div');
+  ruler.className = 'timeline-ruler';
+  for (let step = 0; step <= 4; step++) {
+    const label = document.createElement('span');
+    label.textContent = `${Number((extent * step / 4).toFixed(1))}s`;
+    ruler.append(label);
+  }
+  const rows = wave.spawns.map((spawn, index) => ({ spawn, index })).sort((a, b) => a.spawn.at - b.spawn.at);
+  const elements = rows.map(({ spawn, index }) => {
+    const row = document.createElement('div');
+    row.className = 'timeline-row';
+    if (selection === `spawn-${index}`) row.classList.add('timeline-picked');
+    const label = document.createElement('button');
+    label.type = 'button';
+    label.textContent = eventName(spawn);
+    label.onclick = () => choose(index);
+    const origin = document.createElement('span');
+    origin.textContent = spawn.afterTask
+      ? `After ${wave.tasks?.find(({ id }) => id === spawn.afterTask)?.name ?? 'missing task'}`
+      : 'Wave start';
+    label.append(origin);
+
+    const track = document.createElement('div');
+    track.className = 'timeline-track';
+    const marks = document.createElement('div');
+    marks.className = 'timeline-repeats';
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.min = '0';
+    slider.max = String(extent);
+    slider.step = '0.1';
+    slider.value = String(spawn.at);
+    slider.id = `timeline-event-${index}`;
+    slider.setAttribute('aria-label', `Start time for ${eventName(spawn)}, event ${index + 1}`);
+    const time = document.createElement('output');
+    time.htmlFor.add(slider.id);
+    track.append(marks, slider, time);
+
+    function draw(at: number): void {
+      const count = spawn.count ?? 1;
+      time.textContent = `${at.toFixed(1)}s${count > 1 ? ` ×${count}` : ''}`;
+      marks.replaceChildren();
+      for (let occurrence = 1; occurrence < count; occurrence++) {
+        const next = at + occurrence * (spawn.every ?? 1);
+        if (next > extent) break;
+        const dot = document.createElement('i');
+        dot.style.left = `${next / extent * 100}%`;
+        marks.append(dot);
+      }
+    }
+
+    draw(spawn.at);
+    if (spawn.at > extent) {
+      slider.disabled = true;
+      time.title = 'Choose a larger scale to drag this event';
+    }
+    slider.oninput = () => draw(slider.valueAsNumber);
+    slider.onchange = () => retime(index, slider.valueAsNumber);
+    row.append(label, track);
+    return row;
+  });
+
+  container.replaceChildren(ruler, ...elements);
+}
