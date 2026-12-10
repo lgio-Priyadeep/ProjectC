@@ -1,5 +1,9 @@
 import { POWER_NAMES, TARGET_RADIUS, WALL_SIZE, type Campaign, type PowerUp, type Spawn, type Wave } from './campaign.ts';
 import { WaveSequence } from './wave-sequence.ts';
+import { PICKUP_READY_AGE } from './timing.ts';
+import { FRUIT_PER_LEVEL, FRUIT_POINT_SCALE, MAX_PICKUP_SPEED_PENALTY, SCORE_POINT_SCALE, type PlaytestStart } from './playtest.ts';
+
+export { FRUIT_PER_LEVEL, FRUIT_POINT_SCALE } from './playtest.ts';
 
 export type Point = { x: number; y: number };
 export type Flavor = 'bao' | 'berry' | 'citrus';
@@ -39,6 +43,13 @@ export type RoundEvent =
   | { kind: 'campaign-clear' }
   | { kind: 'end' };
 
+export interface PlaytestEntry {
+  seconds: number;
+  stage: string;
+  wave: string;
+  message: string;
+}
+
 export const FIELD_HEIGHT = 600;
 export const WIDE_FIELD = 960;
 export const NARROW_FIELD = 540;
@@ -46,8 +57,6 @@ export const FLAVORS: readonly Flavor[] = ['bao', 'berry', 'citrus'];
 export const PADDING = { x: 45, y: 54 };
 export const TRAIN_HALF_LENGTH = 45;
 export const TRAIN_HALF_WIDTH = 19;
-export const FRUIT_POINT_SCALE = 100;
-export const FRUIT_PER_LEVEL = 15;
 export const ROTTEN_PROGRESS_LOSS = 1.25 * FRUIT_POINT_SCALE;
 export const LEVEL_BONUS = 50;
 export const SHIELD_DURATION = 4;
@@ -57,10 +66,8 @@ const FRUIT_MAX_SPEED = 130;
 const START_PLAYER_RADIUS = 10;
 const FRESH_SPEED_PENALTY = 1.4025;
 const ROTTEN_SPEED_RELIEF = 5.775;
-const MAX_PICKUP_SPEED_PENALTY = 37.95;
 const TOKEN_RADIUS = 14;
 const SIZE_GROWTH = 1.1;
-const SCORE_POINT_SCALE = 100;
 const FRUIT_SCORE_GROWTH = 1.25;
 const ROTTEN_SCORE_MULTIPLIER = 1.25;
 const PROGRESS_PER_LEVEL = FRUIT_PER_LEVEL * FRUIT_POINT_SCALE;
@@ -101,6 +108,7 @@ export class Round {
   private nextShield = 6.5;
   private nextId = 1;
   private readonly random: () => number;
+  private readonly onPlaytestEntry?: (entry: PlaytestEntry) => void;
   private readonly fruitCounts: Record<Flavor, number> = { bao: 0, berry: 0, citrus: 0 };
   private readonly struckBy = new Set<number>();
   private readonly knockback = { x: 0, y: 0 };
@@ -112,6 +120,8 @@ export class Round {
   private switchCloses = 0;
   private switchOpens: number | undefined;
   private switchArmed = true;
+  private switchLogged = false;
+  private pendingStart = '';
   private sequence?: WaveSequence;
   private dodgedTrains = 0;
   private effects: Partial<Record<'haste' | 'slow', { until: number; strength: number }>> = {};
@@ -119,13 +129,22 @@ export class Round {
   walls: Point[] = [];
   readonly campaign?: Campaign;
 
-  constructor(width: number, random = Math.random, campaign?: Campaign) {
+  constructor(width: number, random = Math.random, campaign?: Campaign,
+    onPlaytestEntry?: (entry: PlaytestEntry) => void, start?: PlaytestStart) {
     this.width = width;
     this.random = random;
     this.campaign = campaign;
+    this.onPlaytestEntry = onPlaytestEntry;
     this.player.x = width / 2;
     this.player.y = FIELD_HEIGHT / 2;
     if (campaign) {
+      if (start) {
+        this.level = start.level;
+        this.levelProgressHundredths = start.progress;
+        this.lives = start.lives;
+        this.score = this.peakScore = start.score;
+        this.pickupSpeedPenalty = start.slowdown;
+      }
       this.enterStage();
       return;
     }
@@ -203,16 +222,31 @@ export class Round {
     this.switchArmed = true;
     this.sequence = new WaveSequence(this.wave);
     this.restartPattern();
+    this.pendingStart = 'Wave started';
   }
 
   private restartPattern(delay = 0, preserveTasks = false): void {
     this.waveStarted = this.seconds + delay;
     this.switchOpens = undefined;
     this.switchCloses = 0;
+    this.switchLogged = false;
+    this.pendingStart = this.wave.goal === 'boss' ? 'Boss attack restarted' : 'Wave restarted';
     this.sequence!.start(this.waveStarted, preserveTasks);
     this.tokens.length = 0;
     this.trains.length = 0;
     this.struckBy.clear();
+  }
+
+  private note(message: string): void {
+    const stage = this.campaign?.[this.stageIndex];
+    if (stage && this.onPlaytestEntry) {
+      this.onPlaytestEntry({ seconds: this.seconds, stage: stage.name, wave: this.wave.name, message });
+    }
+  }
+
+  private noteTaskStart(): void {
+    const task = this.sequence?.task;
+    if (task) this.note(`Task started: ${task.name}`);
   }
 
   private spawnAuthored(event: Spawn): void {
@@ -221,7 +255,8 @@ export class Round {
       const horizontal = event.direction === 'right' || event.direction === 'left';
       const direction = event.direction === 'left' || event.direction === 'up' ? -1 : 1;
       const slice = horizontal ? point.y / FIELD_HEIGHT : point.x / this.width;
-      this.spawnTrain(horizontal, direction, slice, event.warning, event.speed ?? 235);
+      const train = this.spawnTrain(horizontal, direction, slice, event.warning, event.speed ?? 235);
+      this.note(`${trainName(train)} ${event.warning ? 'warning started' : 'entered'}`);
       return;
     }
     const { kind } = event;
@@ -229,6 +264,7 @@ export class Round {
     if (kind === 'powerup') this.tokens.push({ ...motion, kind, power: event.power });
     else if (kind === 'bao' || kind === 'berry' || kind === 'citrus') this.tokens.push({ ...motion, kind, sizeLevel: this.level });
     else this.tokens.push({ ...motion, kind });
+    this.note(`${pickupName(this.tokens[this.tokens.length - 1])} spawned`);
   }
 
   private advanceCampaign(events: RoundEvent[]): void {
@@ -238,14 +274,20 @@ export class Round {
     this.wavePickups += snacks;
     const beacon = this.taskBeacon;
     const reached = Boolean(beacon && Math.hypot(this.player.x - beacon.x, this.player.y - beacon.y) < this.playerRadius + TARGET_RADIUS);
+    const task = this.sequence!.task;
     const taskState = this.sequence!.update(this.seconds, snacks, this.dodgedTrains, reached);
     if (taskState === 'expired') {
+      this.note(`Task timed out: ${task!.name}`);
       this.wavePickups = 0;
       this.restartPattern(bossRest);
       events.push({ kind: 'task-restart', label: 'Task timed out · Wave restarted' });
       return;
     }
-    if (taskState === 'advanced') events.push({ kind: 'task-complete', label: 'Task complete' });
+    if (taskState === 'advanced') {
+      this.note(`Task completed: ${task!.name}`);
+      this.noteTaskStart();
+      events.push({ kind: 'task-complete', label: 'Task complete' });
+    }
     if (this.sequence!.task) return;
     if (goal === 'survive' && this.seconds - this.waveStarted < amount - 1e-9) return;
     if (goal === 'collect' && this.wavePickups < amount) return;
@@ -255,17 +297,24 @@ export class Round {
         this.switchOpens = this.seconds + bossDelay;
         this.switchCloses = this.switchOpens + window;
       }
+      if (this.switchOpen && !this.switchLogged) {
+        this.switchLogged = true;
+        this.note('Boss switch opened');
+      }
       const touching = Math.hypot(this.player.x - target.x, this.player.y - target.y) < this.playerRadius + TARGET_RADIUS;
       if (!touching) this.switchArmed = true;
       if (this.switchOpen && this.switchArmed && touching) {
         this.bossHits++;
+        this.note(`Boss switch hit (${this.bossHits}/${amount})`);
         this.switchArmed = false;
         if (this.bossHits < amount) this.restartPattern(bossRest, tasksOnce);
       } else if (this.switchCloses && this.seconds >= this.switchCloses) {
+        this.note('Boss switch window expired');
         this.restartPattern(bossRest, tasksOnce);
       }
       if (this.bossHits < amount) return;
     }
+    this.note('Wave cleared');
     if (this.waveIndex + 1 < this.campaign![this.stageIndex].waves.length) {
       this.waveIndex++;
       this.enterWave();
@@ -337,6 +386,11 @@ export class Round {
     this.movePlayer(dt, input);
 
     if (this.sequence) {
+      if (this.pendingStart && this.seconds + 1e-9 >= this.waveStarted) {
+        this.note(this.pendingStart);
+        this.pendingStart = '';
+        this.noteTaskStart();
+      }
       this.sequence.spawnReady(this.seconds, (spawn) => this.spawnAuthored(spawn));
     } else {
       this.spawnArcadeObjects();
@@ -346,12 +400,17 @@ export class Round {
     this.updateTokens(dt, events);
     if (this.level !== startLevel) {
       for (let index = this.tokens.length - 1; index >= 0; index--) {
-        if (this.isOutgrownFruit(this.tokens[index])) this.tokens.splice(index, 1);
+        const token = this.tokens[index];
+        if (this.isOutgrownFruit(token)) {
+          if (this.onPlaytestEntry) this.note(`${pickupName(token)} outgrown`);
+          this.tokens.splice(index, 1);
+        }
       }
     }
     this.dodgedTrains = 0;
     if (!this.ended) this.updateTrains(dt, events);
     if (this.campaign && !this.ended) this.advanceCampaign(events);
+    if (this.lives === 0) this.note('Run ended: no lives left');
     return events;
   }
 
@@ -470,7 +529,9 @@ export class Round {
     for (let index = this.tokens.length - 1; index >= 0; index--) {
       const token = this.tokens[index];
       token.age += dt;
-      if (token.age >= token.ttl || this.isOutgrownFruit(token)) {
+      const expired = token.age >= token.ttl;
+      if (expired || this.isOutgrownFruit(token)) {
+        if (this.onPlaytestEntry) this.note(`${pickupName(token)} ${expired ? 'expired' : 'outgrown'}`);
         this.tokens.splice(index, 1);
         continue;
       }
@@ -489,8 +550,9 @@ export class Round {
         token.x = nextX;
         token.y = nextY;
       }
-      if (token.age < 0.24 || Math.hypot(token.x - this.player.x, token.y - this.player.y) >= this.playerRadius + tokenRadius) continue;
+      if (token.age < PICKUP_READY_AGE || Math.hypot(token.x - this.player.x, token.y - this.player.y) >= this.playerRadius + tokenRadius) continue;
       this.tokens.splice(index, 1);
+      if (this.onPlaytestEntry) this.note(`${pickupName(token)} collected`);
 
       if (token.kind === 'powerup') {
         const { label, effect, duration, strength } = token.power;
@@ -557,14 +619,16 @@ export class Round {
     slice = 0.23 + this.random() * 0.54,
     warning = 0.86,
     speed = 215 + this.random() * 45,
-  ): void {
+  ): Train {
     const entry = 56 * this.sizeMultiplier;
-    this.trains.push({
+    const train = {
       id: this.nextId++, horizontal, direction, warning,
       x: horizontal ? (direction === 1 ? -entry : this.width + entry) : this.width * slice,
       y: horizontal ? FIELD_HEIGHT * slice : (direction === 1 ? -entry : FIELD_HEIGHT + entry),
       speed,
-    });
+    };
+    this.trains.push(train);
+    return train;
   }
 
   private updateTrains(dt: number, events: RoundEvent[]): void {
@@ -576,6 +640,7 @@ export class Round {
       const train = this.trains[index];
       if (train.warning > 0) {
         train.warning -= dt;
+        if (train.warning <= 0 && this.onPlaytestEntry) this.note(`${trainName(train)} warning ended`);
         continue;
       }
       const movement = train.speed * train.direction * distanceTime;
@@ -586,7 +651,9 @@ export class Round {
       const end = train.horizontal ? this.width : FIELD_HEIGHT;
       if ((train.direction === 1 && position > end + 56 * scale) || (train.direction === -1 && position < -56 * scale)) {
         this.trains.splice(index, 1);
-        if (this.campaign && !this.struckBy.has(train.id)) this.dodgedTrains++;
+        const hit = this.struckBy.has(train.id);
+        if (this.campaign && !hit) this.dodgedTrains++;
+        if (this.onPlaytestEntry) this.note(`${trainName(train)} exited ${hit ? 'after contact' : 'without contact'}`);
         this.struckBy.delete(train.id);
         continue;
       }
@@ -599,6 +666,7 @@ export class Round {
       if (Math.hypot(dx, dy) >= this.playerRadius) continue;
 
       this.struckBy.add(train.id);
+      if (this.onPlaytestEntry) this.note(`${trainName(train)} contacted the player`);
       this.clearStreaks();
       this.pushFrom(train);
       if (this.trainRecovery > 0) {
@@ -638,4 +706,15 @@ export class Round {
     this.globalStreak = 0;
     this.localStreak = 0;
   }
+}
+
+function trainName({ id, direction, horizontal }: Train): string {
+  const arrow = horizontal ? (direction === 1 ? '→' : '←') : (direction === 1 ? '↓' : '↑');
+  return `Train #${id} ${arrow}`;
+}
+
+function pickupName(token: Token): string {
+  const label = token.kind === 'powerup' ? token.power.label || POWER_NAMES[token.power.effect]
+    : token.kind === 'deadly' || token.kind === 'rotten' ? `${token.kind} fruit` : token.kind;
+  return `${label.charAt(0).toUpperCase()}${label.slice(1)} #${token.id}`;
 }

@@ -119,8 +119,8 @@
             <ul class="rules">
               <li><span class="rule-art snack-art"><canvas data-art="bao" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Fill the level number</h3><p>Earn 15 fruit points to level up. The largest fruit adds one fruit point, and smaller fruit adds less. Each larger size tier earns 25% more score.</p></div></li>
               <li><span class="rule-art snack-art"><canvas data-art="berry" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Build streaks</h3><p>Every fresh snack adds to your Sweep. Three of the same flavor in a row multiply that pickup's score by 1.2×. Each extra match adds 0.1×. Train hits and bad fruit clear both streaks.</p></div></li>
-              <li><span class="rule-art train-art"><canvas data-art="train" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Dodge trains</h3><p>Hits cost a life and send you flying. Watch the warning lanes.</p></div></li>
-              <li><span class="rule-art shield-art"><canvas data-art="shield" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Collect shields</h3><p>The ring drains over four seconds. A shield absorbs one damaging train hit. The impact still throws you.</p></div></li>
+              <li><span class="rule-art train-art"><canvas data-art="train" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Dodge trains</h3><p>Hits knock you back and can cost a life. Watch the warning lanes.</p></div></li>
+              <li><span class="rule-art shield-art"><canvas data-art="shield" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Collect shields</h3><p>A standard shield lasts four seconds and absorbs one hit that would cost a life. The impact still throws you.</p></div></li>
               <li><span class="rule-art deadly-art"><canvas data-art="deadly" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Avoid deadly fruit</h3><p>The skull fruit takes one life, even with a shield.</p></div></li>
               <li><span class="rule-art rotten-art"><canvas data-art="rotten" width="68" height="68" aria-hidden="true"></canvas></span><div><h3>Skip rotten fruit</h3><p>Lose up to 1.25 fruit points and 1.25× the current largest fruit's base score. A rotten pickup at zero progress costs a life.</p></div></li>
             </ul>
@@ -151,6 +151,39 @@
           <button id="editor-play" class="primary-button" type="button" disabled>Playtest campaign</button>
         </div>
       </header>
+      <div class="editor-tools">
+        <div class="editor-actions" role="group" aria-label="Edit history and level files">
+          <button id="editor-undo" type="button" aria-keyshortcuts="Control+z Meta+z" disabled>Undo</button>
+          <button id="editor-redo" type="button" aria-keyshortcuts="Control+Shift+z Meta+Shift+z Control+y" disabled>Redo</button>
+          <button id="editor-import" type="button">Import levels</button>
+          <button id="editor-export" type="button">Export levels</button>
+          <button id="editor-copy-levels" type="button">Copy level JSON</button>
+          <input id="editor-level-file" type="file" accept=".json,application/json" hidden>
+        </div>
+        <p id="editor-file-status" class="editor-hint" role="status" hidden></p>
+        <textarea id="editor-export-text" rows="4" readonly aria-label="Level JSON" hidden></textarea>
+        <div class="editor-actions">
+          <label class="editor-setup-picker">Playtest setup <select id="editor-setup"></select></label>
+          <button id="editor-add-setup" type="button">Add setup</button>
+        </div>
+        <details id="editor-setup-fields" hidden>
+          <summary>Edit setup</summary>
+          <div class="editor-setup-grid">
+            <label>Setup name <input id="editor-setup-name" maxlength="48"></label>
+            <label>Starting level <input id="editor-setup-level" type="number" min="1" step="1"></label>
+            <label>Fruit progress <input id="editor-setup-progress" type="number" min="0" step="0.01"></label>
+            <label>Starting lives <input id="editor-setup-lives" type="number" min="1" max="3" step="1"></label>
+            <label>Starting score <input id="editor-setup-score" type="number" min="0" step="0.01"></label>
+            <label>Snack slowdown (units/s) <input id="editor-setup-slowdown" type="number" min="0" step="0.01"></label>
+          </div>
+          <button id="editor-remove-setup" type="button">Remove setup</button>
+        </details>
+      </div>
+      <details class="editor-playtest-log" id="editor-playtest-log" hidden>
+        <summary id="editor-log-title">Last playtest log</summary>
+        <p class="editor-hint" id="editor-log-status"></p>
+        <ol id="editor-log-entries" tabindex="0" aria-label="Playtest events"></ol>
+      </details>
       <nav class="editor-section-nav" aria-label="Editor sections">
         <button data-editor-section="map-title" type="button">Arena</button>
         <button data-editor-section="timeline-title" type="button">Timeline</button>

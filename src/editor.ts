@@ -1,10 +1,17 @@
 import { CUSTOM_WIDTH, newStage, newWave, POWER_COLORS, POWER_NAMES, validateCampaign, WALL_SIZE,
   type Campaign, type MiniTask, type PowerKind, type Spawn, type TaskGoal, type TrainDirection, type Wave } from './game/campaign.ts';
-import { FIELD_HEIGHT, PADDING, type Point } from './game/round.ts';
+import { FIELD_HEIGHT, PADDING, type PlaytestEntry, type Point } from './game/round.ts';
+import { decodeLevelFile, encodeLevelFile, newLevelFile, type LevelFile } from './game/level-file.ts';
+import { FRUIT_PER_LEVEL, FRUIT_POINT_SCALE, FRESH_START, MAX_PICKUP_SPEED_PENALTY, MAX_PLAYTEST_LEVEL, MAX_PLAYTEST_SCORE, SCORE_POINT_SCALE,
+  type PlaytestRun } from './game/playtest.ts';
+import { DraftHistory } from './editor-history.ts';
 import { eventName, renderTimeline } from './editor-timeline.ts';
 import './editor.css';
 
-const STORAGE_KEY = 'pantry-panic.campaign.v1';
+const STORAGE_KEY = 'pantry-panic.level-file.v1';
+const LEGACY_STORAGE_KEY = 'pantry-panic.campaign.v1';
+const FRESH_SETUP_NAME = 'Fresh start';
+const PLAYTEST_LOG_LIMIT = 500;
 const tools = {
   start: 'Player start', wall: 'Wall', bao: 'Bao', berry: 'Berry', citrus: 'Citrus',
   shield: 'Shield', rotten: 'Rotten fruit', deadly: 'Deadly fruit', train: 'Train', powerup: 'Power-up', target: 'Boss switch', beacon: 'Task beacon',
@@ -28,33 +35,42 @@ function options(selectBox: HTMLSelectElement, entries: [string, string][], valu
   selectBox.value = value;
 }
 
-function readDraft(): Campaign {
+function readDraft(): LevelFile {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as Campaign | null;
-    if (Array.isArray(saved) && saved.length && saved.every((stage) => stage.start && Array.isArray(stage.walls)
-      && Array.isArray(stage.waves) && stage.waves.length && stage.waves.every((wave) => Array.isArray(wave.spawns)))) return saved;
+    const saved = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (saved !== null) return decodeLevelFile(saved);
   } catch { /* Use a fresh draft if storage is unavailable or unreadable. */ }
-  return [newStage(1)];
+  return newLevelFile();
 }
 
-export function mountEditor(playtest: (campaign: Campaign, scope: 'campaign' | 'wave') => void) {
+export function mountEditor(playtest: (run: PlaytestRun) => void) {
   const dialog = document.getElementById('level-editor') as HTMLDialogElement;
   const map = control('map');
   const markers = control('markers');
   const palette = dialog.querySelector('.editor-palette')!;
-  const campaign = readDraft();
+  let draft = readDraft();
+  const history = new DraftHistory<{ stageIndex: number; waveIndex: number; taskIndex: number; selected: string }>();
+  const fileInput = input('level-file');
+  let importRequest = 0;
   let ready = false;
   let stageIndex = 0;
   let waveIndex = 0;
   let taskIndex = 0;
   let tool: EditorTool = 'select';
   let selected = 'start';
-  let cursor = { x: 0.5, y: 0.5 };
+  let cursor = { ...draft.campaign[0].start };
   let saveFailed = false;
-  const stage = () => campaign[stageIndex];
+  let playtestLog: { scope: PlaytestRun['scope']; setupName: string; entries: PlaytestEntry[]; total: number } | undefined;
+  const stage = () => draft.campaign[stageIndex];
   const wave = () => stage().waves[waveIndex];
   const tasks = () => wave().tasks ?? [];
   const task = () => tasks()[taskIndex];
+  const setup = () => draft.setups.find(({ id }) => id === draft.selectedSetup);
+
+  input('setup-level').max = String(MAX_PLAYTEST_LEVEL);
+  input('setup-progress').max = String(FRUIT_PER_LEVEL - 1 / FRUIT_POINT_SCALE);
+  input('setup-score').max = String(MAX_PLAYTEST_SCORE / SCORE_POINT_SCALE);
+  input('setup-slowdown').max = String(MAX_PICKUP_SPEED_PENALTY);
 
   function objects(): MapObject[] {
     const active = wave();
@@ -68,10 +84,40 @@ export function mountEditor(playtest: (campaign: Campaign, scope: 'campaign' | '
     ];
   }
 
+  const snapshot = () => ({ value: JSON.stringify(draft), selection: { stageIndex, waveIndex, taskIndex, selected } });
+
+  function save(value: string): void {
+    try {
+      localStorage.setItem(STORAGE_KEY, value);
+      saveFailed = false;
+    } catch { saveFailed = true; }
+  }
+
   function change(action: () => void): void {
+    const before = snapshot();
     action();
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(campaign)); } catch { saveFailed = true; }
+    const value = JSON.stringify(draft);
+    if (history.record(before, value)) save(value);
     render();
+  }
+
+  function restore(direction: 'undo' | 'redo'): void {
+    const revision = history[direction](snapshot());
+    if (!revision) return;
+    draft = JSON.parse(revision.value) as LevelFile;
+    ({ stageIndex, waveIndex, taskIndex, selected } = revision.selection);
+    tool = 'select';
+    cursor = { ...stage().start };
+    save(revision.value);
+    showFileStatus('');
+    render();
+  }
+
+  function showFileStatus(message: string): void {
+    const status = control('file-status');
+    status.textContent = message;
+    status.hidden = !message;
+    control('export-text').hidden = true;
   }
 
   function screenPoint(point: Point): Point {
@@ -117,7 +163,7 @@ export function mountEditor(playtest: (campaign: Campaign, scope: 'campaign' | '
     selected = item.id;
     input('position-x').value = String(Number((item.point.x * 100).toFixed(1)));
     input('position-y').value = String(Number((item.point.y * 100).toFixed(1)));
-    options(select('stage'), campaign.map((entry, i) => [String(i), `${i + 1}. ${entry.name}`]), String(stageIndex));
+    options(select('stage'), draft.campaign.map((entry, i) => [String(i), `${i + 1}. ${entry.name}`]), String(stageIndex));
     options(select('wave'), stage().waves.map((entry, i) => [String(i), `${i + 1}. ${entry.name}`]), String(waveIndex));
     options(select('object'), items.map((entry) => [entry.id, entry.spawn ? `${eventName(entry.spawn)} · ${entry.spawn.at}s`
       : entry.task?.name ?? tools[entry.kind]]), selected);
@@ -134,6 +180,7 @@ export function mountEditor(playtest: (campaign: Campaign, scope: 'campaign' | '
     select('tasks-once').value = active.tasksOnce ? 'once' : 'repeat';
     renderTasks();
     renderSpawn(item.spawn);
+    renderSetup();
     renderTimeline(control('timeline'), active, selected, select('timeline-scale').value, (index) => {
       selected = `spawn-${index}`;
       render();
@@ -144,10 +191,10 @@ export function mountEditor(playtest: (campaign: Campaign, scope: 'campaign' | '
     });
 
     control('stage-up').disabled = stageIndex === 0;
-    control('stage-down').disabled = stageIndex === campaign.length - 1;
+    control('stage-down').disabled = stageIndex === draft.campaign.length - 1;
     control('wave-up').disabled = waveIndex === 0;
     control('wave-down').disabled = waveIndex === stage().waves.length - 1;
-    control('remove-stage').disabled = campaign.length <= 1;
+    control('remove-stage').disabled = draft.campaign.length <= 1;
     control('remove-wave').disabled = stage().waves.length <= 1;
     control('remove-object').disabled = selected === 'start';
     control('duplicate-event').disabled = !item.spawn;
@@ -157,10 +204,52 @@ export function mountEditor(playtest: (campaign: Campaign, scope: 'campaign' | '
       button.setAttribute('aria-pressed', String(button.dataset.tool === tool));
     }
     drawMap(items);
-    const issue = validateCampaign(campaign);
+    const issue = validateCampaign(draft.campaign);
+    const waveIssue = validateCampaign([{ ...stage(), waves: [active] }]);
     control('play').disabled = !ready || Boolean(issue);
-    control('play-wave').disabled = !ready || Boolean(validateCampaign([{ ...stage(), waves: [active] }]));
-    control('status').textContent = issue || (saveFailed ? 'Browser storage is unavailable. This draft lasts until you leave the page.' : 'Changes save automatically in this browser');
+    control('play-wave').disabled = !ready || Boolean(waveIssue);
+    control('undo').disabled = !history.canUndo;
+    control('redo').disabled = !history.canRedo;
+    control('status').textContent = waveIssue || issue || (saveFailed ? 'Browser storage is unavailable. This draft lasts until you leave the page.' : 'Changes save automatically in this browser');
+  }
+
+  function renderSetup(): void {
+    const active = setup();
+    options(select('setup'), [['', FRESH_SETUP_NAME], ...draft.setups.map(({ id, name }): [string, string] => [id, name])],
+      draft.selectedSetup ?? '');
+    control('setup-fields').hidden = !active;
+    if (!active) return;
+    const { start } = active;
+    input('setup-name').value = active.name;
+    input('setup-level').value = String(start.level);
+    input('setup-progress').value = String(start.progress / FRUIT_POINT_SCALE);
+    input('setup-lives').value = String(start.lives);
+    input('setup-score').value = String(start.score / SCORE_POINT_SCALE);
+    input('setup-slowdown').value = String(start.slowdown);
+  }
+
+  function renderPlaytestLog(): void {
+    if (!playtestLog) return;
+    const { scope, setupName, entries, total } = playtestLog;
+    control('playtest-log').hidden = false;
+    control('log-title').textContent = `Last ${scope} playtest log (${total} ${total === 1 ? 'event' : 'events'})`;
+    const omitted = total - entries.length;
+    const details = !total ? 'No simulation events yet.'
+      : omitted ? `Showing the last ${entries.length} events. Times are measured from the start of the run.`
+      : 'Times are measured from the start of the run.';
+    control('log-status').textContent = `${setupName} · ${details}`;
+    const list = control('log-entries');
+    list.hidden = entries.length === 0;
+    list.replaceChildren(...entries.map(({ seconds, stage, wave, message }) => {
+      const item = document.createElement('li');
+      const clock = document.createElement('span');
+      clock.className = 'playtest-clock';
+      clock.textContent = `${seconds.toFixed(2)}s`;
+      const description = document.createElement('span');
+      description.textContent = `${stage} · ${wave} · ${message}`;
+      item.append(clock, description);
+      return item;
+    }));
   }
 
   function renderTasks(): void {
@@ -212,7 +301,7 @@ export function mountEditor(playtest: (campaign: Campaign, scope: 'campaign' | '
   }
 
   function place(point: Point): void {
-    cursor = point;
+    cursor = { ...point };
     const activeTool = tool;
     if (activeTool === 'select') return;
     change(() => {
@@ -285,11 +374,10 @@ export function mountEditor(playtest: (campaign: Campaign, scope: 'campaign' | '
     taskIndex = 0;
     tool = 'select';
     cursor = { ...stage().start };
-    render();
   }
 
-  select('stage').addEventListener('change', () => { stageIndex = Number(select('stage').value); waveIndex = 0; selectLayout(); });
-  select('wave').addEventListener('change', () => { waveIndex = Number(select('wave').value); selectLayout(); });
+  select('stage').addEventListener('change', () => { stageIndex = Number(select('stage').value); waveIndex = 0; selectLayout(); render(); });
+  select('wave').addEventListener('change', () => { waveIndex = Number(select('wave').value); selectLayout(); render(); });
   select('object').addEventListener('change', () => {
     selected = select('object').value;
     if (selected.startsWith('task-')) taskIndex = tasks().findIndex(({ id }) => `task-${id}` === selected);
@@ -328,6 +416,45 @@ export function mountEditor(playtest: (campaign: Campaign, scope: 'campaign' | '
       if (!Number.isFinite(field.valueAsNumber)) { render(); return; }
       const step = Number(field.step);
       change(() => apply(clamp(Math.round(field.valueAsNumber / step) * step, Number(field.min), Number(field.max))));
+    });
+  }
+  select('setup').addEventListener('change', () => {
+    const id = select('setup').value || null;
+    if (id === draft.selectedSetup) return;
+    draft.selectedSetup = id;
+    save(JSON.stringify(draft));
+    render();
+  });
+  control('add-setup').onclick = () => {
+    change(() => {
+      const id = crypto.randomUUID();
+      const names = new Set(draft.setups.map(({ name }) => name));
+      let index = 1;
+      while (names.has(`Setup ${index}`)) index++;
+      draft.setups.push({ id, name: `Setup ${index}`, start: { ...(setup()?.start ?? FRESH_START) } });
+      draft.selectedSetup = id;
+    });
+    control<HTMLDetailsElement>('setup-fields').open = true;
+    input('setup-name').select();
+    input('setup-name').focus();
+  };
+  control('remove-setup').onclick = () => {
+    change(() => {
+      draft.setups = draft.setups.filter(({ id }) => id !== draft.selectedSetup);
+      draft.selectedSetup = null;
+    });
+    select('setup').focus();
+  };
+  input('setup-name').addEventListener('change', () => change(() => {
+    const active = setup();
+    if (active) active.name = input('setup-name').value.trim() || active.name;
+  }));
+  for (const field of ['level', 'progress', 'lives', 'score', 'slowdown'] as const) {
+    numberField(`setup-${field}`, (value) => {
+      const active = setup();
+      if (!active) return;
+      const scale = field === 'progress' ? FRUIT_POINT_SCALE : field === 'score' ? SCORE_POINT_SCALE : 1;
+      active.start[field] = field === 'slowdown' ? Number(value.toFixed(2)) : Math.round(value * scale);
     });
   }
   const selectedSpawn = () => objects().find(({ id }) => id === selected)?.spawn;
@@ -382,6 +509,7 @@ export function mountEditor(playtest: (campaign: Campaign, scope: 'campaign' | '
     if (spawn?.kind === 'train') spawn.direction = select('direction').value as TrainDirection;
   }));
   control('add-stage').onclick = () => change(() => {
+    const campaign = draft.campaign;
     stageIndex = campaign.push(newStage(campaign.length + 1)) - 1;
     waveIndex = 0;
     selectLayout();
@@ -408,6 +536,7 @@ export function mountEditor(playtest: (campaign: Campaign, scope: 'campaign' | '
     if (task()?.kind !== 'reach' && tool === 'beacon') tool = 'select';
   });
   control('remove-stage').onclick = () => change(() => {
+    const campaign = draft.campaign;
     campaign.splice(stageIndex, 1);
     stageIndex = Math.min(stageIndex, campaign.length - 1);
     waveIndex = 0;
@@ -421,6 +550,7 @@ export function mountEditor(playtest: (campaign: Campaign, scope: 'campaign' | '
 
   for (const [id, offset] of [['up', -1], ['down', 1]] as const) {
     control(`stage-${id}`).onclick = () => change(() => {
+      const campaign = draft.campaign;
       const next = stageIndex + offset;
       [campaign[stageIndex], campaign[next]] = [campaign[next], campaign[stageIndex]];
       stageIndex = next;
@@ -459,18 +589,83 @@ export function mountEditor(playtest: (campaign: Campaign, scope: 'campaign' | '
     const spawn = selectedSpawn();
     if (spawn) selected = `spawn-${wave().spawns.push(structuredClone(spawn)) - 1}`;
   });
+  control('undo').onclick = () => restore('undo');
+  control('redo').onclick = () => restore('redo');
+  dialog.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented || event.isComposing || event.altKey || (!event.ctrlKey && !event.metaKey)) return;
+    const target = event.target;
+    if (target instanceof HTMLInputElement && target.type !== 'range') return;
+    const key = event.key.toLowerCase();
+    if (key !== 'z' && key !== 'y') return;
+    event.preventDefault();
+    restore(key === 'y' || event.shiftKey ? 'redo' : 'undo');
+  });
+  control('import').onclick = () => fileInput.click();
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files?.[0];
+    if (!file) return;
+    fileInput.value = '';
+    const request = ++importRequest;
+    showFileStatus(`Opening ${file.name}…`);
+    try {
+      const imported = decodeLevelFile(await file.text());
+      if (request !== importRequest) return;
+      change(() => {
+        draft = imported;
+        stageIndex = waveIndex = 0;
+        selectLayout();
+      });
+      showFileStatus(`Opened ${file.name}.`);
+    } catch (error) {
+      if (request === importRequest) showFileStatus(error instanceof Error ? error.message : 'Could not open this level file.');
+    }
+  });
+  control('export').onclick = () => {
+    const link = document.createElement('a');
+    const url = URL.createObjectURL(new Blob([encodeLevelFile(draft)], { type: 'application/json' }));
+    link.href = url;
+    link.download = 'pantry-panic-levels.json';
+    dialog.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  control('copy-levels').onclick = async () => {
+    const json = encodeLevelFile(draft);
+    try {
+      await navigator.clipboard.writeText(json);
+      showFileStatus('Level JSON copied. Paste it into a .json file to share.');
+    } catch {
+      showFileStatus('Copy the selected text and save it in a .json file.');
+      const text = control<HTMLTextAreaElement>('export-text');
+      text.hidden = false;
+      text.value = json;
+      text.focus();
+      text.select();
+    }
+  };
   control('close').onclick = () => dialog.close();
-  control('play').onclick = () => {
+  function runPlaytest(scope: PlaytestRun['scope']): void {
+    const active = setup();
+    const campaign: Campaign = scope === 'campaign' ? draft.campaign : [{ ...stage(), waves: [wave()] }];
     dialog.close();
-    playtest(structuredClone(campaign), 'campaign');
-  };
-  control('play-wave').onclick = () => {
-    dialog.close();
-    playtest(structuredClone([{ ...stage(), waves: [wave()] }]), 'wave');
-  };
+    playtest(structuredClone({ campaign, scope, setupName: active?.name ?? FRESH_SETUP_NAME, start: active?.start ?? FRESH_START }));
+  }
+  control('play').onclick = () => runPlaytest('campaign');
+  control('play-wave').onclick = () => runPlaytest('wave');
   return {
     get open() { return dialog.open; },
-    show() { render(); dialog.showModal(); },
+    show() { render(); renderPlaytestLog(); dialog.showModal(); },
     enablePlaytest() { ready = true; render(); },
+    startPlaytestLog(scope: PlaytestRun['scope'], setupName: string) {
+      playtestLog = { scope, setupName, entries: [], total: 0 };
+      control<HTMLDetailsElement>('playtest-log').open = false;
+    },
+    recordPlaytestEntry(entry: PlaytestEntry) {
+      if (!playtestLog) return;
+      if (playtestLog.entries.length === PLAYTEST_LOG_LIMIT) playtestLog.entries.shift();
+      playtestLog.entries.push(entry);
+      playtestLog.total++;
+    },
   };
 }

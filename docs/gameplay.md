@@ -20,10 +20,10 @@ Pantry Panic has two ways to play. **Start game** opens arcade survival with ran
 
 | Pickup | Score | Progress | Other effects |
 | --- | --- | --- | --- |
-| Fresh bao, berry, or citrus | The fruit's size-tier base score times the local multiplier | `0.75` to `1.00` fruit points by relative size | Builds the global and local streaks. |
+| Fresh bao, berry, or citrus | The fruit's size-tier base score times the local multiplier | Based on relative size. Arcade fruit awards `0.75` to `1.00` points. | Builds the global and local streaks. |
 | Rotten fruit | Deducts `1.25×` the current largest fruit's base score, with a floor of `0` | Deducts up to `1.25`, with a floor of `0` | Clears both streaks and triggers a `0.45 s` color flash. Costs one life if progress was already `0` at pickup. |
 | Deadly fruit | No point change | No progress change | Costs one life and clears both streaks. The shield and train recovery do not absorb the life loss. |
-| Shield | No point change | No progress change | Sets shield time to `4 s`. Collecting another refreshes the timer. |
+| Shield | No point change | No progress change | Sets shield time to `4 s`, replacing any remaining shield duration. The authored **Train shield** power-up can grant a different duration. |
 
 A fresh pickup increases Sweep regardless of flavor. Switching flavor starts the local streak at one. Matching the flavor increases it across all fruit sizes. The score multiplier is `1×` for the first two pickups, `1.2×` for the third, `1.3×` for the fourth, and rises by `0.1×` for each subsequent match. It applies to the picked fruit's full-precision base score. Each score award and rotten penalty rounds once to the nearest hundredth. Any train impact or harmful fruit pickup clears both streaks. Picking up a shield and leveling up preserve them.
 
@@ -74,7 +74,7 @@ Base speed is sampled from `75` up to `130` units per second, with independently
 
 At spawn time an item needs at least `35` units of clearance from existing tokens. Food also needs clearance from the player equal to the sum of their contact radii. This can skip a starter or regular spawn. After creation, the item is collectible from age `0.24 s`. The base token contact radius is `14` units.
 
-Fresh spawns choose from the current size and the previous three size levels with weights `55/25/13/7`, largest first. Levels 1–3 distribute the weights proportionally across the available sizes. Fruit retains its size when the level changes. A level-up removes fresh fruit outside the new four-size window.
+Arcade fresh spawns choose from the current size and the previous three size levels with weights `55/25/13/7`, largest first. Levels 1–3 distribute the weights proportionally across the available sizes. Fruit retains its size when the level changes. A level-up removes arcade fresh fruit outside the new four-size window.
 
 The game samples food types using these probabilities. The remaining probability is divided equally across the three fresh flavors.
 
@@ -87,7 +87,7 @@ deadlyChance = min(0.19, 0.10 + 0.012 * (level - 1))
 
 The uncollected shield spawns in the interior with an additional `49` units of player clearance beyond the player's effective radius. It drifts at `15 × speedMultiplier` units per second and bounces at the padded boundaries with a fixed `14`-unit inset. It remains on the field for `12 s` to just under `16 s` unless collected first. Its separate four-second protection timer begins on pickup.
 
-While active, the badge shows whole seconds rounded up and the cyan ring around the lunchbox fills relative to the standard four-second duration. The timer runs in the simulation and freezes during pause. Expiry removes the badge and ring. A train hit that would otherwise deduct a life consumes the shield immediately. The impact still applies full knockback, clears both streaks, and starts the train recovery timer. Train contact during an existing recovery period preserves the shield and clears both streaks.
+While active, the badge shows whole seconds rounded up. The cyan ring around the lunchbox represents the last four seconds and stays full while a longer authored shield has more time remaining. The timer runs in the simulation and freezes during pause. Expiry removes the badge and ring. A train hit that would otherwise deduct a life consumes the shield immediately. The impact still applies full knockback, clears both streaks, and starts the train recovery timer. Train contact during an existing recovery period preserves the shield and clears both streaks.
 
 ### Trains
 
@@ -117,16 +117,16 @@ Collision detection samples entity positions on each fixed tick. The game applie
 
 ## Authored campaigns
 
-A full campaign starts at the first stage. Waves run in order, then the next stage starts at its placed player start. Changing stages resets player velocity and knockback. Changing waves on the same stage keeps the player's position. Both transitions clear existing trains and pickups. Score, lives, fruit level and progress, streaks, and remaining protection and power effects carry through the run. Clearing the final wave ends the playtest successfully.
+A full campaign starts at the first stage. A wave playtest starts at the selected stage's player start and ends after that wave. Either scope applies the selected starting setup at the beginning of the run. In a full campaign, waves run in order, then the next stage starts at its placed player start. Changing stages resets facing, player velocity, and knockback. Changing waves on the same stage preserves movement state. Both transitions clear existing trains and pickups. Score, lives, fruit level and progress, streaks, snack slowdown, train recovery, and remaining protection and power effects carry through the run. Clearing the final wave ends the playtest successfully. [Starting setups](level-editor.md#playtest-and-save)
 
 ### Map and events
 
 The logical arena is `760 × 600`. Authored walls constrain player movement and knockback. Trains and pickups retain their own paths and collision rules. Campaigns spawn from scheduled events. Arcade starter food and randomized spawns apply to arcade only.
 
 - A spawn uses its placed point, or its placed lane and entry direction for a train. Authored pickups are stationary. A pickup becomes collectible from age `0.24 s`. It disappears at its configured field lifetime, on collection, on transition to the next wave, or on an attack restart. A lifetime of zero omits time-based expiry.
-- Authored fresh fruit takes the current fruit size tier when it spawns and retains that tier. It stays on the map as the player grows, subject to its lifetime and wave transitions. The shared score, streak, and fruit-progress formulas still apply.
+- Authored fresh fruit takes the current fruit size tier when it spawns and retains that tier. It stays on the map as the player grows, subject to its lifetime and wave or attack transitions. The shared fruit-progress formula can award less than `0.75` points when the fruit is more than three tiers below the player.
 - Repeats use the event's delay plus the repeat interval for each occurrence after the first. A trigger can be wave or attack start, or completion of a named mini-task. The simulation releases each spawn on the first eligible spawn update. Since task completion follows collision processing, a zero-delay task-triggered event spawns on a subsequent tick.
-- An authored train uses its configured base speed and warning. A speedless draft entry uses `235` units per second. The current fruit-level movement multiplier applies to travel. The warning and event timings use the simulation clock directly.
+- An authored train uses its configured base speed and warning. An event with no saved speed uses `235` units per second. The current fruit-level movement multiplier applies to travel. The warning and event timings use the simulation clock directly.
 
 ### Wave goals, tasks, and bosses
 
@@ -137,9 +137,9 @@ The logical arena is `760 × 600`. Authored walls constrain player movement and 
 | Reach, collect, survive, or dodge task | Touch the active beacon, collect the required fresh snacks, survive for the required time from task activation, or let the required number of trains exit without contact. Each mini-task starts when the previous one completes. |
 | Boss phase | Finish the mini-tasks and defeat the phase by touching the open switch for the configured number of hits. |
 
-The task deadline counts from activation. If it expires before completion, the wave restarts its tasks and event schedule, clears current trains and pickups, and resets the wave snack count. The run keeps score, lives, position, and any boss hits already earned. Task completion on the deadline tick takes precedence over timeout.
+The task deadline counts from activation. If it expires before completion, the wave restarts from its first task, rebuilds its event schedule, clears current trains and pickups, and resets the wave snack count. A configured boss rest delays the restarted schedule. The run keeps score, lives, position, and any boss hits already earned. Movement and timed effects continue during the rest. Task completion on the deadline tick takes precedence over timeout.
 
-The boss switch can begin opening once all mini-tasks finish and all scheduled or active trains have cleared. Any opening delay runs before the vulnerability window. Touching the open switch deals one hit. To register another hit the player must first leave the switch's contact area. If the switch closes without a hit, or if the hit leaves the phase active, the attack restarts after its configured rest. **Complete once** preserves completed tasks on those restarts and queues their linked events from the new attack start. **Repeat each attack** resets the tasks for each attack. Each new boss phase starts its own hit count.
+The boss switch can begin opening once all mini-tasks finish and all scheduled or active trains have cleared. Any opening delay runs before the vulnerability window. Touching the open switch deals one hit. If the switch closes without a hit, or if the hit leaves the phase active, the attack clears current trains and pickups and restarts after its configured rest. For another hit, step off the switch while the new attack is active and its mini-tasks are complete, then touch it during the open window. **Complete once** preserves completed tasks on hit and missed-window restarts and queues their linked events from the new attack start. **Repeat each attack** resets the tasks for each attack. Each new boss phase starts its own hit count.
 
 ### Power-ups
 

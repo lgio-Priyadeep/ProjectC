@@ -15,7 +15,7 @@ npm ci
 npm run dev
 ```
 
-Open the URL printed by Vite. The dev and preview servers bind to `127.0.0.1` and default to ports `5173` and `4173`, respectively. Choose **Start game** for arcade or **Level editor** for authored campaigns. Use a stable URL and browser profile for the draft you want to keep. Localhost and HTTPS provide the secure browser context used to create mini-task IDs. Install the native toolchain for each platform you plan to build. [Editor setup and draft storage](level-editor.md#playtest-and-save) · [Vite 7 deployment guide](https://v7.vite.dev/guide/static-deploy) · [Capacitor 8 requirements](https://capacitorjs.com/docs/updating/8-0)
+Open the URL printed by Vite. The dev and preview servers bind to `127.0.0.1` and default to ports `5173` and `4173`, respectively. Choose **Start game** for arcade or **Level editor** for authored campaigns. Keep the same protocol, hostname, port, and browser profile to reopen a local draft. To move a draft between dev, preview, and another device, export and import its level file. Localhost and HTTPS provide the secure browser context used to create task and setup IDs. Install the native toolchain for each platform you plan to build. [Editor drafts and level files](level-editor.md#undo-edits-and-move-levels-between-browsers) · [Vite 7 deployment guide](https://v7.vite.dev/guide/static-deploy) · [Capacitor 8 requirements](https://capacitorjs.com/docs/updating/8-0)
 
 ### Tooling and libraries
 
@@ -36,7 +36,7 @@ Check the package manifest for the Node minimum, scripts, and dependency ranges.
 | --- | --- | --- |
 | `npm ci` | Installs versions from the package lock. | `node_modules/` |
 | `npm run dev` | Serves source with Vite for local development. | Loopback development URL |
-| `npm test` | Runs the arcade and campaign model tests with Node's built-in runner. | Console results and exit status |
+| `npm test` | Runs the arcade, campaign, level-file, and edit-history tests with Node's built-in runner. | Console results and exit status |
 | `npm run build` | Runs `tsc --noEmit`, then `vite build`, then `node scripts/build-offline.mjs`. | `dist/`, including `sw.js` |
 | `npm run preview` | Serves the last completed `dist/` build for local testing. | Loopback production-preview URL |
 | `npm run native:sync` | Runs the production build and then `cap sync`. | Bundled assets and updated project metadata in both native projects |
@@ -84,7 +84,7 @@ When testing a deployment upgrade, visit online so the browser can discover the 
 
 ## Existing private web release
 
-Pantry Panic has an owner-only Site. Use Sites to match the live deployment to its saved version and source commit before recording a release. Local feature changes are available to hosted players after a deployment containing those changes succeeds. [Project history](project-history.md#current-release-status)
+Pantry Panic has an owner-only Site. Use Sites to match the live deployment to its saved version and source commit before recording a release. Hosted players receive game updates when a deployment containing those updates succeeds. [Project history](project-history.md#current-release-status)
 
 Use the existing `project_id` and the `dist` static output directory from the hosting manifest. A release uses a pushed source revision and the archive built from that revision. [Hosting manifest](../.openai/hosting.json)
 
@@ -93,7 +93,7 @@ Use the existing `project_id` and the `dist` static output directory from the ho
 3. Use the Sites owner-only save and deploy operation with the verified commit and its matching archive. If that operation is unavailable, save the version and then use the private deployment operation for the saved version.
 4. Check the status until it reaches a terminal result. After success, smoke-test the expected features at the production URL and record the Site version, source commit, access, date, and checks in project history.
 
-Where installed, run the Sites source helper as `node <plugin-root>/scripts/site-workflow.mjs --project-id <project_id>`. Pass `credential`, `source` if available, remaining `commands` as ordered argument arrays, and an absolute `archivePath` in the JSON input. Use the commit and archive it returns together. [Published milestones](project-history.md#web-release-history)
+Where installed, run the Sites source helper as `node <plugin-root>/scripts/site-workflow.mjs --project-id <project_id>` with the absolute helper path. Supply the newline-terminated JSON input through stdin after the helper prompts for it. Pass `credential` and the complete prior `source` result if available. For packaging, include any remaining `commands` as ordered argument arrays and an absolute `archivePath`. Use the commit and archive it returns together. [Published milestones](project-history.md#web-release-history)
 
 ## Native synchronization
 
@@ -162,7 +162,7 @@ Use the [test and verification matrix](testing.md#release-verification) to disti
 ## Keeping the docs current
 
 - For scoring, pickup, or level changes, update the gameplay reference. Update the README and the in-game guide when the player-facing rules change. [Gameplay reference](gameplay.md) · [In-game guide](../index.html)
-- For campaign schema, editor controls, or task and boss timing changes, update the editor guide, the authored campaign rules, and the applicable regression and browser checks. Keep older saved drafts in the QA plan when changing storage. [Level editor guide](level-editor.md) · [Campaign rules](gameplay.md#authored-campaigns) · [Editor browser checks](testing.md#level-editor-and-campaign-playtests)
+- For campaign schema, editor controls, or task and boss timing changes, update the editor guide, the authored campaign rules, and the applicable regression and browser checks. When changing the file or starting setup, verify the documented JSON example against the decoder and playtest validator. Check compatibility with older exports and drafts. [Level file format](level-editor.md#level-file-format) · [Campaign rules](gameplay.md#authored-campaigns) · [Editor browser checks](testing.md#level-editor-and-campaign-playtests)
 - For HUD, controls, rendering, or storage changes, update the architecture and the affected browser checks. [Architecture](architecture.md) · [Browser testing](testing.md#browser-testing)
 - For toolchain, build, offline, or native packaging changes, update this guide and the relevant verification steps. Refer to the manifest, lockfile, and platform files for their current settings. [Release verification](testing.md#release-verification)
 - For a publication, record the verified Site version, commit, date, and access in project history. Record native sync, compilation, and installation results when each check runs. [Project history](project-history.md)

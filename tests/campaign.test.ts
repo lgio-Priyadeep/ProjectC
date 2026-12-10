@@ -1,9 +1,33 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { CUSTOM_WIDTH, newStage, newWave, validateCampaign } from '../src/game/campaign.ts';
-import { Round } from '../src/game/round.ts';
+import { Round, type PlaytestEntry } from '../src/game/round.ts';
+import { FRESH_START } from '../src/game/playtest.ts';
 
 const idle = { x: 0, y: 0 };
+
+test('a saved playtest start applies player state and recreates the same run with the same inputs', () => {
+  const stage = newStage(1);
+  const wave = stage.waves[0];
+  Object.assign(wave, { goal: 'collect', amount: 1 });
+  wave.spawns = [{ kind: 'bao', at: 0, point: stage.start }];
+  const start = { ...FRESH_START, level: 5, lives: 2, progress: 1450, score: 1234, slowdown: 25 };
+  const noRandom = () => { throw new Error('Authored playtests must use their scripted events'); };
+  const first = new Round(CUSTOM_WIDTH, noRandom, [stage], undefined, start);
+  const retry = new Round(CUSTOM_WIDTH, noRandom, [stage], undefined, start);
+  assert.deepEqual([first.level, first.lives, first.levelProgressHundredths, first.score, first.peakScore], [5, 2, 1450, 1234, 1234]);
+  const noSlowdown = new Round(CUSTOM_WIDTH, noRandom, [stage], undefined, { ...start, slowdown: 0 });
+  for (const input of [{ x: 1, y: 0 }, { x: -1, y: 0 }, idle]) {
+    noSlowdown.step(1 / 60, input);
+    assert.deepEqual(first.step(1 / 60, input), retry.step(1 / 60, input));
+    assert.deepEqual(first.player, retry.player);
+    if (input.x === 1) assert.ok(first.player.x < noSlowdown.player.x);
+  }
+  assert.deepEqual(first.step(0.25, idle), retry.step(0.25, idle));
+  assert.equal(first.campaignCleared, true);
+  assert.equal(first.level, 6);
+  assert.equal(start.progress, 1450);
+});
 
 test('authored waves spawn on their timeline and carry the score into the next stage', () => {
   const opening = newStage(1);
@@ -142,6 +166,84 @@ test('a task cannot depend on snacks triggered by its own completion', () => {
   assert.match(validateCampaign([stage]), /Schedule at least 1 fresh snacks by the end of Find supplies/);
   wave.spawns[0].afterTask = 'missing';
   assert.match(validateCampaign([stage]), /linked to a removed task/);
+});
+
+test('timing validation accounts for repeats, deadlines and task-relative triggers', () => {
+  const stage = newStage(1);
+  const wave = stage.waves[0];
+  wave.tasks = [
+    { id: 'wait', name: 'Wait for service', kind: 'survive', amount: 4, deadline: 0, point: null },
+    { id: 'eat', name: 'Lunch break', kind: 'collect', amount: 2, deadline: 2, point: null },
+  ];
+  wave.spawns = [{ kind: 'bao', point: stage.start, afterTask: 'wait', at: 1, count: 2, every: 4 }];
+  assert.match(validateCampaign([stage]), /Lunch break.*timing.*2s deadline/i);
+  wave.spawns[0].every = 0.5;
+  assert.equal(validateCampaign([stage]), '');
+  wave.spawns = [{ kind: 'bao', point: stage.start, at: 0, count: 2, every: 1, lifetime: 1 }];
+  assert.match(validateCampaign([stage]), /Lunch break.*timing/i);
+  wave.spawns[0].lifetime = 0;
+  assert.equal(validateCampaign([stage]), '');
+});
+
+test('timing validation catches a late first pickup and a warning that outlasts a dodge deadline', () => {
+  const stage = newStage(1);
+  const wave = stage.waves[0];
+  wave.tasks = [{ id: 'eat', name: 'Lunch break', kind: 'collect', amount: 1, deadline: 2, point: null }];
+  wave.spawns = [{ kind: 'bao', point: stage.start, at: 5 }];
+  assert.match(validateCampaign([stage]), /Lunch break.*timing.*2s deadline/i);
+  wave.spawns[0].at = 1;
+  assert.equal(validateCampaign([stage]), '');
+  wave.tasks[0].kind = 'dodge';
+  wave.spawns = [{ kind: 'train', point: stage.start, at: 0, direction: 'left', warning: 3 }];
+  assert.match(validateCampaign([stage]), /Lunch break.*timing.*2s deadline/i);
+  wave.tasks[0].deadline = 0;
+  assert.equal(validateCampaign([stage]), '');
+});
+
+test('playtest log records the order of task, pickup, train and boss events without changing the run', () => {
+  const stage = newStage(1);
+  const wave = stage.waves[0];
+  Object.assign(wave, { goal: 'boss', amount: 1, target: stage.start, bossDelay: 0.25 });
+  wave.tasks = [{ id: 'signal', name: 'Signal', kind: 'reach', amount: 1, deadline: 0, point: stage.start }];
+  wave.spawns = [
+    { kind: 'bao', point: stage.start, at: 0, lifetime: 0.1 },
+    { kind: 'train', point: { x: 0, y: 0 }, afterTask: 'signal', at: 0, direction: 'right', warning: 0.2, speed: 900 },
+  ];
+  const entries: PlaytestEntry[] = [];
+  const logged = new Round(CUSTOM_WIDTH, () => 0.5, [stage], (entry) => entries.push(entry));
+  const normal = new Round(CUSTOM_WIDTH, () => 0.5, [stage]);
+  for (let tick = 0; tick < 180 && !logged.ended; tick++) {
+    assert.deepEqual(logged.step(1 / 60, idle), normal.step(1 / 60, idle));
+  }
+  assert.equal(logged.campaignCleared, true);
+  assert.deepEqual(entries.map(({ message }) => message), [
+    'Wave started', 'Task started: Signal', 'Bao #1 spawned', 'Task completed: Signal',
+    'Train #2 → warning started', 'Bao #1 expired', 'Train #2 → warning ended',
+    'Train #2 → exited without contact', 'Boss switch opened', 'Boss switch hit (1/1)', 'Wave cleared',
+  ]);
+  assert.ok(entries.every(({ stage, wave }, index) => stage === 'Stage 1' && wave === 'Wave 1'
+    && (index === 0 || entries[index - 1].seconds <= entries[index].seconds)));
+});
+
+test('playtest log distinguishes a task timeout from a missed boss switch window', () => {
+  const stage = newStage(1);
+  const wave = stage.waves[0];
+  Object.assign(wave, { goal: 'boss', amount: 1, target: { x: 1, y: 1 }, window: 1, bossRest: 0.5 });
+  wave.tasks = [{ id: 'signal', name: 'Signal', kind: 'reach', amount: 1, deadline: 1, point: { x: 0, y: 0 } }];
+  const entries: PlaytestEntry[] = [];
+  const round = new Round(CUSTOM_WIDTH, () => 0.5, [stage], (entry) => entries.push(entry));
+  for (let tick = 0; tick < 91; tick++) round.step(1 / 60, idle);
+  assert.deepEqual(entries.map(({ message }) => message), [
+    'Wave started', 'Task started: Signal', 'Task timed out: Signal', 'Boss attack restarted', 'Task started: Signal',
+  ]);
+  const beacon = round.taskBeacon;
+  assert.ok(beacon);
+  Object.assign(round.player, beacon);
+  for (let tick = 0; tick < 95; tick++) round.step(1 / 60, idle);
+  assert.deepEqual(entries.slice(5).map(({ message }) => message), [
+    'Task completed: Signal', 'Boss switch opened', 'Boss switch window expired', 'Boss attack restarted', 'Task started: Signal',
+    'Task completed: Signal', 'Boss switch opened',
+  ]);
 });
 
 test('slow power reduces train speed for its duration and extra life respects the life cap', () => {

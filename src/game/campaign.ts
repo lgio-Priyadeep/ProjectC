@@ -1,4 +1,5 @@
 import type { Point, TokenKind } from './round.ts';
+import { PICKUP_READY_AGE, SIMULATION_TICK } from './timing.ts';
 
 export const TRAIN_DIRECTIONS = ['right', 'left', 'down', 'up'] as const;
 export type TrainDirection = typeof TRAIN_DIRECTIONS[number];
@@ -96,10 +97,20 @@ export function validateCampaign(campaign: Campaign): string {
             return `${label} · Schedule at least ${dodgesNeeded} train passes by the end of ${task.name}.`;
           }
         }
+        if (task.kind === 'collect' || task.kind === 'dodge') {
+          const snacks = task.kind === 'collect';
+          const needed = snacks ? task.amount : dodgesNeeded;
+          const possible = countTaskSpawns(available, tasks, i, snacks);
+          if (possible < needed) {
+            const window = task.deadline ? `with its ${task.deadline}s deadline` : 'while it is active';
+            const unit = snacks ? 'fresh snacks' : 'train passes';
+            return `${label} · ${task.name}: Timing allows at most ${possible} of ${needed} required ${unit} ${window}.`;
+          }
+        }
       }
       if (wave.goal === 'boss' && !wave.target) return `${label} needs a boss switch on the map.`;
       if (wave.goal === 'collect') {
-        const count = countSpawns(wave.spawns, isSnack);
+        const count = countSpawns(wave.spawns, (spawn) => isSnack(spawn) && canCollect(spawn));
         if (count < wave.amount) return `${label} needs at least ${wave.amount} fresh snacks.`;
       }
     }
@@ -109,6 +120,32 @@ export function validateCampaign(campaign: Campaign): string {
 
 function isSnack({ kind }: Spawn): boolean {
   return kind === 'bao' || kind === 'berry' || kind === 'citrus';
+}
+
+function canCollect(spawn: Spawn): boolean {
+  return spawn.kind !== 'train' && (!spawn.lifetime || spawn.lifetime > PICKUP_READY_AGE);
+}
+
+function countTaskSpawns(available: Spawn[], tasks: MiniTask[], index: number, snacks: boolean): number {
+  let possible = 0;
+  const deadline = tasks[index].deadline;
+  for (const spawn of available) {
+    if (snacks ? !isSnack(spawn) || !canCollect(spawn) : spawn.kind !== 'train') continue;
+    const origin = spawn.afterTask ? tasks.findIndex(({ id }) => id === spawn.afterTask) + 1 : 0;
+    const preceding = tasks.slice(origin, index);
+    // Bound the time since this trigger. Movement, pickup order, and train travel still require a playtest.
+    const earliest = preceding.reduce((time, task) => time + (task.kind === 'survive' ? task.amount : 0), 0);
+    const latest = preceding.reduce((time, task) => time +
+      (task.kind === 'survive' ? task.amount : task.deadline || Infinity) + SIMULATION_TICK, 0);
+    const cutoff = deadline ? latest + deadline + SIMULATION_TICK : Infinity;
+    for (let repeat = 0; repeat < (spawn.count ?? 1); repeat++) {
+      const at = spawn.at + repeat * (spawn.every ?? 1);
+      const ready = spawn.kind === 'train' ? spawn.warning : PICKUP_READY_AGE;
+      if (at + Math.max(0, ready - SIMULATION_TICK) > cutoff + 1e-9) break;
+      if (spawn.kind === 'train' || !spawn.lifetime || at + spawn.lifetime + SIMULATION_TICK >= earliest) possible++;
+    }
+  }
+  return possible;
 }
 
 function countSpawns(spawns: Spawn[], matches: (spawn: Spawn) => boolean): number {

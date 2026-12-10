@@ -20,7 +20,7 @@ npm run build
 | Fruit history | The last fresh pickup and top two flavor counts track the whole run through hazards and streak resets. |
 | Rotten fruit and zero progress | Four rotten pickups at level 1 erase five full-size pickups' base value. The score penalty grows with level. Starting at zero progress costs a life through a shield and can end the run. Progress draining to zero preserves the current life. |
 | Level bonuses and growth | `15` fruit points advance the level, carry surplus forward, and award the level bonus. Player radius grows at level-up, and both streaks carry forward. Later pickups in the same tick use the new level for fruit progress and rotten penalties. |
-| Fresh size tiers | Spawn weights adjust to available tiers. The assigned tier sets base score and collision radius. The size gap from the current level sets fruit progress. Level-up removes outgrown fruit. |
+| Fresh size tiers | Spawn weights adjust to available tiers. The assigned tier sets base score and collision radius. The size gap from the current level sets fruit progress. Level-up removes outgrown arcade fruit. |
 | Unobstructed fruit trajectories | Each of the five food types crosses the visual padding line at a constant heading and exits once it passes the visible field. |
 | Faster food from the edges | Starter pickups enter from all four sides. Speeds vary within the configured range. The scheduled spawn enters near an edge. |
 | Train warning and fatal hits | Warning lanes cause no damage. A moving train pushes the player, and three unshielded hits end the round. |
@@ -34,15 +34,31 @@ npm run build
 
 | Scenario in `tests/campaign.test.ts` | Regression covered |
 | --- | --- |
+| Saved starting setup | The starting level, progress, lives, score, and slowdown apply in the model. Replaying the same inputs from the same setup reproduces the run. |
 | Stage flow | Authored events spawn on schedule, wave objectives advance, and score and lives carry into the next stage. The last wave emits campaign completion. |
 | Boss hit registration | The switch waits for scripted trains to exit. Each new hit requires leaving and touching the switch again. |
 | Map walls | A placed wall stops player movement along the approach axis. |
 | Task-linked timeline | A beacon releases repeated train events, a dodge task waits for both passes, and the opening delay precedes the switch window. |
 | Missed deadline | The wave's event timeline restarts and pickups from the failed attempt clear. |
 | Power-ups | A speed boost changes player speed and expires, train slow reduces travel speed and expires, and extra life respects the three-life cap. |
-| Authoring validation | Missing prerequisites, a task gated by its own output, and orphaned trigger links are flagged. |
+| Authoring validation | Missing prerequisites, tasks gated by their own outputs, and timings that prevent enough spawns from counting toward a deadline are flagged. These checks include repeat intervals, task-relative delays, pickup readiness, and train warnings. |
+| Playtest log | The log records task, pickup, train, and boss event order without changing the run. It distinguishes a task timeout from a missed boss switch window. |
 
 [Campaign fixtures and assertions](../tests/campaign.test.ts)
+
+| Scenario in `tests/level-files.test.ts` | Regression covered |
+| --- | --- |
+| File round trip | Campaign data, task links, saved setups, and the selected setup survive encoding and decoding. |
+| Import compatibility | Older bare campaign arrays and unfinished encounters are readable. Malformed files, unsupported versions, and invalid setups are rejected. |
+| Edit history | Undo and redo preserve selection context. No-op edits leave history intact, and a new edit after undo clears redo. |
+
+[Level-file and history fixtures](../tests/level-files.test.ts)
+
+Run just the relevant suite while iterating, then run `npm test` and `npm run build` before release.
+
+```sh
+node --test tests/campaign.test.ts tests/level-files.test.ts
+```
 
 ### Writing a model regression test
 
@@ -83,7 +99,12 @@ Use the dev server for iteration and `npm run preview` for the packaged web buil
 | Boss sequence | Set a reach task followed by a dodge task. Place a beacon that triggers a repeated train event. Check task order, opening delay, switch window, hit count, attack rest, and the difference between repeating tasks and completing them once. Miss a task deadline and check the restart. |
 | Power-ups | Give a pickup a custom name, color, spawn trigger, and field lifetime. Verify its appearance and test the four effects, timed expiry, and the life cap. Check that the shield can absorb a train hit and preserves knockback. |
 | Playtest scope and records | Play just the selected wave, then the full campaign. Verify the results heading, the starting position, stage transitions, and **Back to editor**. Confirm that arcade records stay independent of playtest scores. |
+| Playtest setups | Set a custom level, progress, lives, score, and slowdown. Confirm the player starts with those values and retry restores the same setup. Change the selected setup and reload to confirm it persists. Check **Fresh start** resets starting values. |
+| Playtest log | Return from a wave or full campaign and expand its latest log. Match stage, wave, setup, timestamps, and entity IDs to the run. Check that a task timeout and an expired switch window have distinct entries. Retry and confirm the log reports only the new run. |
+| History and level files | Undo and redo a map edit, a timing edit, and a setup change. Export the level file, change the draft, then import the file and undo the replacement. Import malformed JSON and verify the previous draft stays available. Reload and check that the current draft and setup return. |
 | Drafts and responsive layout | Reload on the same origin to check autosave and load a draft saved before optional task fields existed. At phone width, check horizontal overflow, touch placement, timeline and inspector access, and round-trip navigation after a playtest. |
+
+For a quick end-to-end check, import the guide's one-snack level on a fresh preview origin. With **Fresh start** selected, choose **Playtest wave** and stand still. Expect **Wave cleared**, score `1.00`, and log entries for wave start, bao spawn, collection, and wave clear. Return to the editor, choose **Playtest campaign**, and expect **Campaign cleared** for the same encounter. [Sample level file](level-editor.md#level-file-format)
 
 ### Windows browser automation
 
@@ -157,6 +178,7 @@ Use the platform build steps with the source revision you intend to test. After 
 | Offline play shows the previous version | Go online and let the browser discover the current worker. Check for an installed worker waiting on older tabs. Close those tabs and open the game online before checking offline again. |
 | The browser reports a different high score | Check the origin, port, profile, and scoring version. Native WebViews have separate storage, and the current scoring rules use their own record key. Compare the final score with the peak record when rotten fruit was collected. [Storage details](architecture.md#local-persistence) |
 | An editor draft appears missing | Open the same URL, port, and browser profile in which it was created. The hosted Site and each native app have separate storage. Check the editor for a save failure message. [Draft storage](level-editor.md#playtest-and-save) |
+| A level file fails to import | Read the import status under the toolbar. Check the version, normalized points, and setup IDs, or try opening the guide's sample file first. A failed import preserves the current draft. [Level file format](level-editor.md#level-file-format) |
 | A playtest button stays disabled | Check that the gameplay scene is ready and review the validation message. **Playtest campaign** requires a valid draft across every stage. **Playtest wave** validates only the selection. |
 | A task-linked event never spawns | Confirm that the referenced task has completed, check the delay relative to that task, and verify the wave is still running. A removed task link must be changed before playtesting. [Event triggers](level-editor.md#schedule-events) |
 | A boss switch stays closed | Check the active mini-task, pending train passes, and opening delay. After a hit, leave the switch's contact area before trying to hit it again. [Boss authoring](level-editor.md#build-a-boss-encounter) |

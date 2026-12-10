@@ -14,14 +14,16 @@ Pantry Panic is a client-side TypeScript application. A single Phaser scene rend
 | [`src/editor.ts`](../src/editor.ts), [`src/editor-timeline.ts`](../src/editor-timeline.ts), [`src/editor.css`](../src/editor.css) | Campaign editing, map placement, inspector, timeline, draft autosave, and playtest handoff. |
 | [`src/game/round.ts`](../src/game/round.ts) | Runtime-independent game state, fixed-step calculations, spawning, physics, collisions, score, level progression, and events. |
 | [`src/game/campaign.ts`](../src/game/campaign.ts) | Shared campaign types, defaults, power-up metadata, and pre-playtest validation. |
+| [`src/game/level-file.ts`](../src/game/level-file.ts), [`src/game/playtest.ts`](../src/game/playtest.ts), [`src/editor-history.ts`](../src/editor-history.ts) | Level-file encoding and compatibility, starting-state types and ranges, and session undo and redo. |
 | [`src/game/wave-sequence.ts`](../src/game/wave-sequence.ts) | Simulation-time queue, task triggers, repeated events, and active mini-task progress. |
+| [`src/game/timing.ts`](../src/game/timing.ts) | Tick interval and pickup readiness age shared by runtime and validation. |
 | [`src/game/scene.ts`](../src/game/scene.ts) | Phaser initialization, fixed-step scheduling, resize handling, scene lifecycle, drawing, and effects. |
 | [`src/game/art.ts`](../src/game/art.ts) | Shared procedural drawing routines for scenery, lunchbox, food, shield, trains, and lane warnings. |
 | [`src/game/input.ts`](../src/game/input.ts) | Keyboard, touch and pen pointer capture, standard gamepad support, and input normalization before simulation. |
 | [`src/game/sound.ts`](../src/game/sound.ts) | Synthesized cues, gain control, and Web Audio lifecycle. |
 | [`public/manifest.webmanifest`](../public/manifest.webmanifest) and [`public/icons/`](../public/icons/) | Install metadata, theme, and application icons. |
 | [`scripts/build-offline.mjs`](../scripts/build-offline.mjs) | Generates the production service worker and versioned asset list. |
-| [`tests/round.test.ts`](../tests/round.test.ts), [`tests/campaign.test.ts`](../tests/campaign.test.ts) | Headless arcade and campaign regression tests with Node's built-in test runner. |
+| [`tests/round.test.ts`](../tests/round.test.ts), [`tests/campaign.test.ts`](../tests/campaign.test.ts), [`tests/level-files.test.ts`](../tests/level-files.test.ts) | Headless tests for arcade, campaign, level-file compatibility, and editor history. |
 | [`android/`](../android/) and [`ios/`](../ios/) | Native Capacitor projects, launch screens, app icons, and platform build settings. |
 | [`.openai/hosting.json`](../.openai/hosting.json) | Identity of the existing hosted Site and its static output directory. |
 
@@ -43,10 +45,11 @@ flowchart LR
     Round -->|state and events| Scene
     Scene --> Art["Phaser Graphics and audio-free game instance"]
     Scene -->|onFrame and onEvent| Main
+    Round -->|playtest entries| Editor
     Tests["Node test runner"] --> Round
 ```
 
-`Round` runs independently of Phaser, the DOM, hardware input, and audio. It accepts a logical width, a random-number function, and optional campaign data. A seedable random function and a fixed sequence of input vectors let tests reproduce gameplay without a browser. The scene uses `Math.random` separately for cosmetic particles, so changes to rendered particles leave an injected simulation generator's sequence intact.
+`Round` runs independently of Phaser, the DOM, hardware input, and audio. Its constructor accepts logical width, a random-number function, and optional campaign data, playtest log callback, and starting setup. A seeded random function and a fixed sequence of input vectors let tests reproduce arcade gameplay without a browser. Authored spawns use the event schedule and explicit train parameters. Scenario tests can replay an authored run with the same starting setup and per-tick inputs. The scene uses `Math.random` separately for cosmetic particles.
 
 `MarketScene` owns the current `Round`, produces graphics, and controls simulation scheduling. Its `SceneOptions` contract supplies the mounting element, rule thumbnails, `input`, `onEvent`, `onFrame`, and `onReady`. `main.ts` implements the callbacks and owns the HTML view. `RoundEvent` is the interface for one-shot audio and visual effects. Recurring HUD values are read from the state.
 
@@ -73,7 +76,7 @@ flowchart LR
 
 The same pause path handles Escape, the toolbar and fullscreen pause buttons, the gamepad pause button, a hidden document, window blur, and `pagehide`. Returning to a foreground tab requires explicit resume. Main assigns focus to the primary overlay action during transitions and to the playfield when the run starts or resumes. `arena.dataset.state` controls CSS state and touch behavior.
 
-The editor is a modal HTML dialog outside those four scene states. Opening it pauses an active round. While it is open, the game ignores global keyboard shortcuts and gamepad confirmation. A playtest closes the dialog and starts a fresh round on a cloned draft. Returning to the editor restores the current selection.
+The editor is a modal HTML dialog outside those four scene states. Opening it pauses an active round. While it is open, the game ignores global keyboard shortcuts and gamepad confirmation. A playtest closes the dialog and starts a round from a cloned campaign and starting setup. A single-wave playtest clones the selected stage with one wave. Retrying uses the same snapshot. Returning to the editor restores the current selection.
 
 ## Campaign authoring and runtime
 
@@ -81,9 +84,11 @@ The campaign data model is an ordered `Stage[]`. A stage owns its name, normaliz
 
 The editor translates pointer and keyboard placement into normalized coordinates and uses the same inset as the runtime. Custom playtests use a fixed `760 × 600` logical arena. `Round` projects placed points into the rectangle from `(72, 81)` to `(688, 519)`. Each wall is a `54 × 54` square. Wall checks constrain player movement and knockback along each axis. Train lanes use the coordinate perpendicular to their travel direction.
 
-`Round` chooses between arcade spawners and an authored `WaveSequence`. At the start of an authored wave or attack, the sequence expands repeat events into a queue of simulation timestamps. Task-linked events wait for the corresponding task to complete and then enter the queue relative to the completion time. If completed tasks carry over to a new boss attack, their events instead queue from the new attack start. The sequence releases due events before collision updates and evaluates mini-task progress afterward. `Round` owns stage transitions, boss hit counts, the switch window, and power-up effects. [Campaign rules](gameplay.md#authored-campaigns)
+`Round` chooses between arcade spawners and an authored `WaveSequence`. At the start of an authored wave or attack, the sequence expands repeat events into a queue of simulation timestamps. Task-linked events wait for the corresponding task to complete and then enter the queue relative to the completion time. If completed tasks carry over to a new boss attack, their events instead queue from the new attack start. The sequence releases due events before collision updates and evaluates mini-task progress afterward. Cues with matching timestamps spawn in enqueue order. Collisions traverse the active entity lists from back to front. `Round` owns stage transitions, boss hit counts, the switch window, and power-up effects. [Campaign rules](gameplay.md#authored-campaigns)
 
-`validateCampaign()` checks editor-authored prerequisites, including missing markers, task references, required event counts, and conflicting survival deadlines. Spatial reachability and real-time difficulty are covered by playtests. Added draft fields use optional values with runtime defaults, allowing older browser drafts to load through the same storage key.
+`decodeLevelFile()` validates structure and supported ranges when importing or loading a draft. It accepts older campaign arrays and initializes them with **Fresh start**. `validateCampaign()` checks playtest prerequisites, including missing markers, task dependencies, event counts, pickup readiness and expiry, train warnings, and deadline conflicts. Its timing bounds filter out impossible schedules it can prove from the event and task data. Use playtests to check movement, train crossing times, reachability, and difficulty. [Level file format](level-editor.md#level-file-format) · [Authoring validation](level-editor.md#chain-mini-tasks)
+
+The optional playtest callback receives `PlaytestEntry` records with elapsed simulation seconds, stage name, wave name, and a message. The editor retains up to 500 entries and a total count for the latest run. Audio, visual feedback, and end-of-run transitions use `RoundEvent`. Log entries include spawn and task details even when there is no corresponding presentation event.
 
 ## Simulation time and event delivery
 
@@ -138,9 +143,10 @@ Movement priority is an active keyboard vector, then a captured pointer, then ga
 | --- | --- |
 | `pantry-panic.best.v3` | Arcade high score under the size-tier rules, stored as a positive safe integer string in hundredths of a score point. Invalid or absent values fall back to zero. `main.ts` writes when an arcade run's peak beats the record. |
 | `pantry-panic.muted.v1` | `true` or `false` as a string. The sound control writes it on toggle. |
-| `pantry-panic.campaign.v1` | JSON for one campaign draft. The editor writes it after edits, falls back to a starter draft when storage is unavailable or the basic shape is unreadable, and displays a status message when saving fails. Playtests use a cloned snapshot. |
+| `pantry-panic.level-file.v1` | The current campaign, saved playtest setups, and selected setup in the same versioned format as exported levels. Edits, undo, redo, and selecting a setup write the draft. Edit history lives in memory. |
+| `pantry-panic.campaign.v1` | The previous campaign-only draft. The editor reads it when no level-file draft exists and writes the current format on the next save. |
 
-Earlier scoring versions used `pantry-panic.best.v1` and `pantry-panic.best.v2`. Each scoring version has its own record, so the `v3` record begins at zero on a profile without that key. Storage is local to the browser origin and profile or to the native WebView. A storage exception leaves the current session playable using in-memory values. Active runs live in memory.
+Earlier scoring versions used `pantry-panic.best.v1` and `pantry-panic.best.v2`. Each scoring version has its own record, so the `v3` record begins at zero on a profile without that key. Storage is local to the browser origin and profile or to the native WebView. Unavailable storage leaves the current session playable using in-memory values. A stored draft that fails to decode opens the default draft. Active runs, editor layout selection, edit history, and playtest logs live in memory.
 
 ## Where to make changes
 
@@ -149,6 +155,7 @@ Earlier scoring versions used `pantry-panic.best.v1` and `pantry-panic.best.v2`.
 | Scoring, timing, or collision | `src/game/round.ts` | Use the model tests to verify state changes and ordered events. Update the gameplay reference and affected in-game rules. |
 | A new pickup or event | `src/game/round.ts` | Extend `TokenKind` or `RoundEvent` and update the scene, art, audio feedback, and the in-game guide wherever they use it. |
 | An authored task, trigger, spawn setting, or power-up | `src/game/campaign.ts`, `src/game/wave-sequence.ts`, `src/game/round.ts` | Add draft defaults, validate authoring constraints, and cover runtime changes in `tests/campaign.test.ts`. Update editor controls, the level editor guide, and gameplay rules. |
+| A starting setup, level-file field, or draft migration | `src/game/playtest.ts`, `src/game/level-file.ts`, `src/editor.ts` | Keep editor bounds, saved units, defaults, and runtime initialization aligned. Check legacy imports, invalid files, and file round trips in `tests/level-files.test.ts`. |
 | Editor controls and layout | `index.html`, `src/editor.ts`, `src/editor-timeline.ts`, `src/editor.css` | Keep selection, form labels, keyboard placement, touch usability, and draft compatibility intact. |
 | Art or market geometry | `src/game/art.ts` | Keep graphics, collision constants, and the guide thumbnails consistent. |
 | HUD, labels, or settings | `index.html`, `src/main.ts`, `src/style.css` | Keep queried IDs, focus behavior, and mobile bounds aligned. Check saved values and key compatibility before changing a storage format. |

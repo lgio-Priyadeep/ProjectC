@@ -20,7 +20,7 @@ import VolumeIcon from 'lucide/icons/volume-2.svg?raw';
 import MutedIcon from 'lucide/icons/volume-x.svg?raw';
 import { GameInput } from './game/input.ts';
 import { mountEditor } from './editor.ts';
-import type { Campaign } from './game/campaign.ts';
+import type { PlaytestRun } from './game/playtest.ts';
 import { FLAVORS, formatScore, FRUIT_PER_LEVEL, FRUIT_POINT_SCALE, type Flavor, type Round, type RoundEvent } from './game/round.ts';
 import type { MarketScene } from './game/scene.ts';
 import { GameSound } from './game/sound.ts';
@@ -58,8 +58,7 @@ let best = Number.isSafeInteger(storedBest) && storedBest > 0 ? storedBest : 0;
 let bestAtStart = best;
 let state: Screen = 'menu';
 let scene: MarketScene | undefined;
-let playtest: Campaign | undefined;
-let playtestScope: 'campaign' | 'wave' = 'campaign';
+let playtest: PlaytestRun | undefined;
 let lastLives = -1;
 let levelUpDisplay: { round: Round; previousLevel: number; startedAt: number } | undefined;
 
@@ -97,9 +96,8 @@ const resumeButton = element<HTMLButtonElement>('resume');
 const retryButton = element<HTMLButtonElement>('again');
 const input = new GameInput(gameCanvas, element('joystick'), () => state === 'running');
 const sound = new GameSound(readPreference(MUTE_KEY) === 'true');
-const editor = mountEditor((campaign, scope) => {
-  playtest = campaign;
-  playtestScope = scope;
+const editor = mountEditor((run) => {
+  playtest = run;
   start();
 });
 
@@ -240,8 +238,9 @@ function start(): void {
   input.clear();
   sound.unlock();
   sound.play('start');
+  if (playtest) editor.startPlaytestLog(playtest.scope, playtest.setupName);
   showScreen('running');
-  scene.startRound(playtest);
+  scene.startRound(playtest, playtest ? editor.recordPlaytestEntry : undefined);
 }
 
 function pause(): void {
@@ -303,7 +302,7 @@ function onEvent(event: RoundEvent): void {
     const record = element('record');
     record.hidden = Boolean(round.campaign) || round.peakScore <= bestAtStart;
     element('results-title').textContent = round.campaignCleared
-      ? playtestScope === 'wave' ? 'Wave cleared' : 'Campaign cleared'
+      ? playtest?.scope === 'wave' ? 'Wave cleared' : 'Campaign cleared'
       : 'Game over';
     record.textContent = `New high score · ${formatScore(round.peakScore)}`;
     element('final-score').textContent = formatScore(round.score);

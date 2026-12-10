@@ -23,6 +23,20 @@
 .editor-header { justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid var(--border); }
 .editor-header h2 { margin: 0; font: 800 2rem/1 var(--display); }
 .editor-header p, #editor-map-help { color: var(--muted); font-size: .83rem; margin: .45rem 0 0; }
+.editor-tools { display: grid; gap: 8px; padding: .65rem clamp(12px, 3vw, 20px); border-bottom: 1px solid var(--border); }
+.editor-tools .editor-hint { margin: 0; overflow-wrap: anywhere; }
+.editor-tools textarea { width: 100%; min-width: 0; resize: vertical; background: var(--panel); color: inherit; font: .8rem var(--mono); }
+.editor-setup-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: .8rem; }
+.editor-setup-picker select { max-width: min(50vw, 300px); }
+#editor-setup-fields summary { cursor: pointer; color: var(--lilac); font-size: .88rem; }
+.editor-setup-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 8px;
+  margin-block: 8px;
+}
+.editor-setup-grid label { display: grid; gap: 4px; min-width: 0; font-size: .8rem; }
+.editor-setup-grid input { width: 100%; min-width: 0; }
 .editor-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(235px, 282px); gap: 16px; padding: 16px 20px 20px; }
 .editor-map-panel, .editor-inspector { min-width: 0; }
 .editor-inspector { display: grid; gap: 12px; align-content: start; }
@@ -145,6 +159,19 @@
   background: var(--panel);
 }
 .editor-hint { margin: .4rem 0 .75rem; color: var(--muted); font-size: .8rem; }
+.editor-playtest-log { padding: .65rem clamp(12px, 3vw, 20px); border-bottom: 1px solid var(--border); }
+.editor-playtest-log summary { cursor: pointer; color: var(--lilac); font-size: .88rem; }
+#editor-log-entries { max-height: 14rem; overflow: auto; overscroll-behavior: contain; margin: 0; padding: 0; list-style: none; }
+#editor-log-entries li {
+  display: grid;
+  grid-template-columns: 7ch minmax(0, 1fr);
+  gap: .6rem;
+  padding: .35rem 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  font-size: .8rem;
+}
+.playtest-clock { color: var(--muted); font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .editor-workbench label { color: #d9cde2; font-size: .8rem; }
 .editor-task-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-block: 10px; }
 .editor-task-fields label { display: grid; align-content: start; gap: 4px; }

@@ -1,9 +1,9 @@
 import Phaser from 'phaser';
 import { drawMarket, drawPlayer, drawShieldTimer, drawToken, drawTrain, palette, tokenColor } from './art.ts';
 import { CUSTOM_WIDTH, POWER_COLORS, TARGET_RADIUS, WALL_SIZE, type Campaign } from './campaign.ts';
-import { FIELD_HEIGHT, formatScore, NARROW_FIELD, Round, SHIELD_DURATION, WIDE_FIELD, type Point, type RoundEvent, type TokenKind } from './round.ts';
-
-const TICK = 1 / 60;
+import { FIELD_HEIGHT, formatScore, NARROW_FIELD, Round, SHIELD_DURATION, WIDE_FIELD, type PlaytestEntry, type Point, type RoundEvent, type TokenKind } from './round.ts';
+import { SIMULATION_TICK } from './timing.ts';
+import type { PlaytestRun } from './playtest.ts';
 
 interface SceneOptions {
   parent: HTMLElement;
@@ -58,8 +58,8 @@ export class MarketScene extends Phaser.Scene {
     this.options.onReady(this);
   }
 
-  startRound(campaign?: Campaign): void {
-    this.reset(false, campaign);
+  startRound(playtest?: PlaytestRun, onPlaytestEntry?: (entry: PlaytestEntry) => void): void {
+    this.reset(false, playtest, onPlaytestEntry);
     this.running = true;
   }
 
@@ -86,9 +86,9 @@ export class MarketScene extends Phaser.Scene {
 
     this.accumulator += dt;
     const input = this.options.input();
-    while (this.accumulator >= TICK && this.running) {
-      this.accumulator -= TICK;
-      for (const event of this.round.step(TICK, input)) {
+    while (this.accumulator >= SIMULATION_TICK && this.running) {
+      this.accumulator -= SIMULATION_TICK;
+      for (const event of this.round.step(SIMULATION_TICK, input)) {
         this.visualFeedback(event);
         this.options.onEvent(event);
       }
@@ -99,8 +99,9 @@ export class MarketScene extends Phaser.Scene {
     this.options.onFrame(this.round);
   }
 
-  private reset(preview: boolean, campaign?: Campaign): void {
-    this.round = new Round(this.measureWidth(campaign), Math.random, campaign);
+  private reset(preview: boolean, playtest?: PlaytestRun, onPlaytestEntry?: (entry: PlaytestEntry) => void): void {
+    const campaign = playtest?.campaign;
+    this.round = new Round(this.measureWidth(campaign), Math.random, campaign, onPlaytestEntry, playtest?.start);
     this.preview = preview;
     this.accumulator = 0;
     this.particles = [];

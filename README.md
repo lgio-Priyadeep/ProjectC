@@ -4,13 +4,13 @@ Pantry Panic is a single-player arcade game inspired by the collect-and-dodge lo
 
 **Start game** opens arcade survival. A run starts at Level 1 with three lives and a score of `0.00`. Fresh pickups build your Sweep and fill the level number. Earn 15 fruit points to level up and gain a `0.50` score bonus. Larger fruit scores more, and matching a flavor three or more times adds a score multiplier. Trains knock you back, a shield can absorb one damaging train hit, and rotten or deadly fruit breaks your streaks.
 
-**Level editor** opens the campaign designer. Lay out stages, schedule and repeat wave events, chain mini-tasks, and configure boss switch phases and power-ups. Playtest one wave or the whole campaign. The editor saves one draft per browser profile and origin. [Level editor guide](docs/level-editor.md)
+**Level editor** opens the campaign designer. Lay out stages, schedule wave events, chain mini-tasks, and configure boss phases and power-ups. Playtest a wave or the full campaign with a saved starting setup, then return to the editor to review the event log. The editor autosaves one draft per browser origin and profile. Use undo and redo while editing, and export the draft and its setups as JSON to share or restore later. [Level editor guide](docs/level-editor.md)
 
-The feature guides describe the repository build. The private hosted Site has its own release history. [Project history](docs/project-history.md) · [Hosted release](https://pantry-panic-night-market.tealbatch5.chatgpt.site)
+The feature guides describe the game in this checkout. For the version available on the private hosted Site, see the release history. [Project history](docs/project-history.md#current-release-status) · [Hosted release](https://pantry-panic-night-market.tealbatch5.chatgpt.site)
 
 ## Developer documentation
 
-- [Level editor guide](docs/level-editor.md) covers map placement, timeline controls, tasks, boss phases, power-ups, and playtesting.
+- [Level editor guide](docs/level-editor.md) covers map placement, timing, tasks, bosses, power-ups, playtesting, and portable level files.
 - [Architecture](docs/architecture.md) covers the source tree, application states, campaign scheduler, fixed-step loop, rendering, controls, and persistence.
 - [Gameplay reference](docs/gameplay.md) specifies shared rules, arcade spawning, and authored campaign behavior.
 - [Development and release](docs/development-and-release.md) walks through local setup, the offline web build, private hosting, and Android and iOS builds.
