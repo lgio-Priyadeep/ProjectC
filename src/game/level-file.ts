@@ -1,9 +1,10 @@
-import { newStage, POWER_NAMES, TASK_NAMES, TRAIN_DIRECTIONS, type Campaign } from './campaign.ts';
+import { MAX_ZONE_RADIUS, MIN_ZONE_RADIUS, newStage, POWER_NAMES, TASK_NAMES, TRAIN_DIRECTIONS, type Campaign } from './campaign.ts';
+import type { EncounterPattern } from './encounter-pattern.ts';
 import { FRUIT_PER_LEVEL, FRUIT_POINT_SCALE, MAX_PICKUP_SPEED_PENALTY, MAX_PLAYTEST_LEVEL, MAX_PLAYTEST_SCORE,
   type PlaytestSetup } from './playtest.ts';
 
 const FORMAT = 'pantry-panic-levels';
-const VERSION = 1;
+const VERSION = 2;
 
 export interface LevelFile {
   format: typeof FORMAT;
@@ -11,10 +12,11 @@ export interface LevelFile {
   campaign: Campaign;
   setups: PlaytestSetup[];
   selectedSetup: string | null;
+  patterns: EncounterPattern[];
 }
 
 export function newLevelFile(): LevelFile {
-  return { format: FORMAT, version: VERSION, campaign: [newStage(1)], setups: [], selectedSetup: null };
+  return { format: FORMAT, version: VERSION, campaign: [newStage(1)], setups: [], selectedSetup: null, patterns: [] };
 }
 
 export function encodeLevelFile(file: LevelFile): string {
@@ -27,7 +29,7 @@ export function decodeLevelFile(text: string): LevelFile {
   // Drafts from versions before file export stored a bare campaign array.
   if (Array.isArray(data)) data = { ...newLevelFile(), campaign: data };
   if (!record(data) || data.format !== FORMAT) throw new Error('Choose a Pantry Panic level file.');
-  if (data.version !== VERSION) throw new Error(`This level file version is unsupported. Use version ${VERSION}.`);
+  if (data.version !== 1 && data.version !== VERSION) throw new Error(`This level file version is unsupported. Use version ${VERSION}.`);
   checkCampaign(data.campaign);
   if (!Array.isArray(data.setups)) throw new Error('The level file needs a list of playtest setups.');
   const setupIds = new Set<string>();
@@ -40,7 +42,55 @@ export function decodeLevelFile(text: string): LevelFile {
   if (data.selectedSetup !== null && (typeof data.selectedSetup !== 'string' || !setupIds.has(data.selectedSetup))) {
     throw new Error('The selected setup is missing from the level file.');
   }
+  if (data.patterns === undefined) data.patterns = [];
+  checkPatterns(data.patterns);
+  data.version = VERSION;
   return data as unknown as LevelFile;
+}
+
+function checkPatterns(value: unknown): void {
+  if (!Array.isArray(value)) throw new Error('The level file needs a list of encounter patterns.');
+  const patternIds = new Set<string>();
+  value.forEach((pattern: unknown, index: number) => {
+    const label = `Pattern ${index + 1}`;
+    if (!record(pattern) || !name(pattern.id) || patternIds.has(pattern.id) || !name(pattern.name)
+      || !Array.isArray(pattern.triggers) || !Array.isArray(pattern.events) || !pattern.events.length) {
+      throw new Error(`${label} needs a unique ID, a name, a trigger list, and at least one event.`);
+    }
+    patternIds.add(pattern.id);
+    const unusedTriggers = new Set<string>();
+    pattern.triggers.forEach((trigger: unknown) => {
+      if (!record(trigger) || !name(trigger.id) || unusedTriggers.has(trigger.id) || !name(trigger.name)
+        || !oneOf(trigger.kind, Object.keys(TASK_NAMES))) {
+        throw new Error(`${label} has an invalid or duplicate task trigger.`);
+      }
+      unusedTriggers.add(trigger.id);
+    });
+    const triggerIds = new Set(unusedTriggers);
+    const unusedZones = new Set<string>();
+    const zoneTriggers = pattern.zoneTriggers === undefined ? [] : pattern.zoneTriggers;
+    if (!Array.isArray(zoneTriggers)) throw new Error(`${label} has an invalid zone trigger list.`);
+    zoneTriggers.forEach((trigger: unknown) => {
+      if (!record(trigger) || !name(trigger.id) || unusedZones.has(trigger.id) || !name(trigger.name)) {
+        throw new Error(`${label} has an invalid or duplicate zone trigger.`);
+      }
+      unusedZones.add(trigger.id);
+    });
+    const zoneIds = new Set(unusedZones);
+    pattern.events.forEach((event: unknown, eventIndex: number) => {
+      if (!record(event) || !validSpawn(event)) throw new Error(`${label}, event ${eventIndex + 1} has invalid settings.`);
+      if (typeof event.afterTask === 'string') {
+        if (!triggerIds.has(event.afterTask)) throw new Error(`${label}, event ${eventIndex + 1} has a missing task trigger.`);
+        unusedTriggers.delete(event.afterTask);
+      }
+      if (typeof event.onZone === 'string') {
+        if (!zoneIds.has(event.onZone)) throw new Error(`${label}, event ${eventIndex + 1} has a missing zone trigger.`);
+        unusedZones.delete(event.onZone);
+      }
+    });
+    if (unusedTriggers.size) throw new Error(`${label} has an unused task trigger.`);
+    if (unusedZones.size) throw new Error(`${label} has an unused zone trigger.`);
+  });
 }
 
 function checkCampaign(value: unknown): void {
@@ -67,11 +117,23 @@ function checkWave(wave: unknown, label: string): void {
   const taskIds = new Set<string>();
   tasks.forEach((task: unknown, index: number) => {
     if (!record(task) || !name(task.id) || taskIds.has(task.id) || !name(task.name) || !oneOf(task.kind, Object.keys(TASK_NAMES))
-      || !integer(task.amount, 1, 300) || !number(task.deadline, 0, 300) || (task.point !== null && !point(task.point))) {
+      || !integer(task.amount, 1, 300) || !number(task.deadline, 0, 300) || (task.point !== null && !point(task.point))
+      || (task.zoneId !== undefined && (task.kind !== 'hold' || !name(task.zoneId)))) {
       throw new Error(`${label}, task ${index + 1} has invalid or duplicate settings.`);
     }
     taskIds.add(task.id);
   });
+  if (wave.zones !== undefined) {
+    if (!Array.isArray(wave.zones)) throw new Error(`${label} has an invalid zone list.`);
+    const zoneIds = new Set<string>();
+    wave.zones.forEach((zone: unknown, index: number) => {
+      if (!record(zone) || !name(zone.id) || zoneIds.has(zone.id) || !name(zone.name) || !point(zone.point)
+        || !number(zone.radius, MIN_ZONE_RADIUS, MAX_ZONE_RADIUS)) {
+        throw new Error(`${label}, zone ${index + 1} has invalid or duplicate settings.`);
+      }
+      zoneIds.add(zone.id);
+    });
+  }
   wave.spawns.forEach((spawn: unknown, index: number) => {
     if (!validSpawn(spawn)) throw new Error(`${label}, event ${index + 1} has invalid spawn settings.`);
   });
@@ -80,7 +142,8 @@ function checkWave(wave: unknown, label: string): void {
 function validSpawn(spawn: unknown): boolean {
   if (!record(spawn) || !point(spawn.point) || !number(spawn.at, 0, 300)
     || (spawn.count !== undefined && !integer(spawn.count, 1, 30)) || !optionalNumber(spawn.every, 0.1, 300)
-    || (spawn.afterTask !== undefined && !name(spawn.afterTask))) return false;
+    || (spawn.afterTask !== undefined && !name(spawn.afterTask))
+    || (spawn.onZone !== undefined && (!name(spawn.onZone) || spawn.afterTask !== undefined))) return false;
   if (spawn.kind === 'train') {
     return oneOf(spawn.direction, TRAIN_DIRECTIONS) && number(spawn.warning, 0, 10) && optionalNumber(spawn.speed, 50, 900);
   }

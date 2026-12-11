@@ -8,11 +8,14 @@ interface Cue {
 
 export class WaveSequence {
   private readonly waiting = new Map<string, Spawn[]>();
+  private readonly zoneEvents = new Map<string, Spawn[]>();
+  private readonly enteredZones = new Set<string>();
   private queue: Cue[] = [];
   private nextOrder = 0;
   private taskIndex = 0;
   private progress = 0;
   private taskStart = 0;
+  private holdStarted: number | undefined;
   private readonly wave: Wave;
 
   constructor(wave: Wave) {
@@ -32,19 +35,37 @@ export class WaveSequence {
     if (!preserveTasks) this.taskIndex = 0;
     this.progress = 0;
     this.taskStart = time;
+    this.holdStarted = undefined;
     this.queue = [];
     this.nextOrder = 0;
     this.waiting.clear();
+    this.zoneEvents.clear();
+    this.enteredZones.clear();
     const done = new Set(this.wave.tasks?.slice(0, this.taskIndex).map(({ id }) => id));
     for (const spawn of this.wave.spawns) {
-      if (!spawn.afterTask || done.has(spawn.afterTask)) {
+      const waiting = spawn.onZone ? this.zoneEvents : this.waiting;
+      const trigger = spawn.onZone ?? spawn.afterTask;
+      if (trigger === undefined || (!spawn.onZone && done.has(trigger))) {
         this.schedule(spawn, time);
       } else {
-        const list = this.waiting.get(spawn.afterTask) ?? [];
+        const list = waiting.get(trigger) ?? [];
         list.push(spawn);
-        this.waiting.set(spawn.afterTask, list);
+        waiting.set(trigger, list);
       }
     }
+    this.sortQueue();
+  }
+
+  hasEnteredZone(id: string): boolean {
+    return this.enteredZones.has(id);
+  }
+
+  enterZone(id: string, time: number): void {
+    this.enteredZones.add(id);
+    const events = this.zoneEvents.get(id);
+    if (!events) return;
+    this.zoneEvents.delete(id);
+    for (const spawn of events) this.schedule(spawn, time);
     this.sortQueue();
   }
 
@@ -71,16 +92,27 @@ export class WaveSequence {
     const deadline = task.deadline ? ` · ${Math.max(0, Math.ceil(task.deadline - elapsed))}s left` : '';
     if (task.kind === 'reach') return `${task.name} · Reach the beacon${deadline}`;
     if (task.kind === 'survive') return `${task.name} · Survive ${Math.max(0, Math.ceil(task.amount - elapsed))}s${deadline}`;
+    if (task.kind === 'hold') {
+      const zone = this.wave.zones?.find(({ id }) => id === task.zoneId);
+      const remaining = Math.max(0, Math.ceil(task.amount - (time - (this.holdStarted ?? time)) - 1e-9));
+      return `${task.name} · Hold ${zone?.name ?? 'the zone'} for ${remaining}s${deadline}`;
+    }
     return `${task.name} · ${this.progress}/${task.amount} ${task.kind === 'collect' ? 'snacks' : 'dodges'}${deadline}`;
   }
 
-  update(time: number, snacks: number, dodges: number, reached: boolean): 'expired' | 'advanced' | undefined {
+  update(time: number, snacks: number, dodges: number, reached: boolean, insideSince?: number): 'expired' | 'advanced' | undefined {
     const task = this.task;
     if (!task || time < this.taskStart) return;
     const elapsed = time - this.taskStart;
     if (task.kind === 'collect') this.progress += snacks;
     if (task.kind === 'dodge') this.progress += dodges;
-    const complete = task.kind === 'reach' ? reached : task.kind === 'survive' ? elapsed >= task.amount - 1e-9 : this.progress >= task.amount;
+    if (task.kind === 'hold') {
+      this.holdStarted = insideSince === undefined ? undefined : this.holdStarted ?? Math.max(insideSince, this.taskStart);
+    }
+    const complete = task.kind === 'reach' ? reached
+      : task.kind === 'survive' ? elapsed >= task.amount - 1e-9
+      : task.kind === 'hold' ? this.holdStarted !== undefined && time - this.holdStarted >= task.amount - 1e-9
+      : this.progress >= task.amount;
     if (!complete) return task.deadline && elapsed >= task.deadline - 1e-9 ? 'expired' : undefined;
 
     for (const spawn of this.waiting.get(task.id) ?? []) this.schedule(spawn, time);
@@ -89,6 +121,7 @@ export class WaveSequence {
     this.taskIndex++;
     this.progress = 0;
     this.taskStart = time;
+    this.holdStarted = undefined;
     return 'advanced';
   }
 }

@@ -24,9 +24,11 @@ import type { PlaytestRun } from './game/playtest.ts';
 import { FLAVORS, formatScore, FRUIT_PER_LEVEL, FRUIT_POINT_SCALE, type Flavor, type Round, type RoundEvent } from './game/round.ts';
 import type { MarketScene } from './game/scene.ts';
 import { GameSound } from './game/sound.ts';
+import { STARTER_CAMPAIGN } from './game/starter-campaign.ts';
 import './style.css';
 
 type Screen = 'menu' | 'running' | 'paused' | 'results';
+type Run = { mode: 'arcade' } | { mode: 'campaign' } | { mode: 'playtest'; playtest: PlaytestRun };
 
 const BEST_KEY = 'pantry-panic.best.v3';
 const MUTE_KEY = 'pantry-panic.muted.v1';
@@ -58,7 +60,7 @@ let best = Number.isSafeInteger(storedBest) && storedBest > 0 ? storedBest : 0;
 let bestAtStart = best;
 let state: Screen = 'menu';
 let scene: MarketScene | undefined;
-let playtest: PlaytestRun | undefined;
+let run: Run = { mode: 'arcade' };
 let lastLives = -1;
 let levelUpDisplay: { round: Round; previousLevel: number; startedAt: number } | undefined;
 
@@ -92,14 +94,12 @@ const fullscreenPause = element<HTMLButtonElement>('fullscreen-pause');
 const soundButton = element<HTMLButtonElement>('sound');
 const fullscreenButton = element<HTMLButtonElement>('fullscreen');
 const startButton = element<HTMLButtonElement>('start');
+const campaignButton = element<HTMLButtonElement>('start-campaign');
 const resumeButton = element<HTMLButtonElement>('resume');
 const retryButton = element<HTMLButtonElement>('again');
 const input = new GameInput(gameCanvas, element('joystick'), () => state === 'running');
 const sound = new GameSound(readPreference(MUTE_KEY) === 'true');
-const editor = mountEditor((run) => {
-  playtest = run;
-  start();
-});
+const editor = mountEditor((playtest) => start({ mode: 'playtest', playtest }));
 
 gameCanvas.tabIndex = -1;
 levelProgress.max = FRUIT_PER_LEVEL;
@@ -169,6 +169,9 @@ function showLevelProgress(round: Round): void {
 function showRound(round: Round): void {
   customObjective.hidden = !round.campaign || state !== 'running';
   updateText(customObjective, [round.objective, round.activePowers].filter(Boolean).join(' · '));
+  if (run.mode === 'campaign' && state === 'running' && !round.ended) {
+    updateText(status, `Stage ${round.stagesCleared + 1} of ${STARTER_CAMPAIGN.length}`);
+  }
   updateText(scoreLabel, formatScore(round.score));
   showLevelProgress(round);
   if (round.lives !== lastLives) {
@@ -214,10 +217,11 @@ function showScreen(next: Screen, focus = true): void {
   paused.hidden = next !== 'paused';
   results.hidden = next !== 'results';
   arenaStats.hidden = next !== 'running';
-  customObjective.hidden = next !== 'running' || !playtest;
+  customObjective.hidden = next !== 'running' || run.mode === 'arcade';
   for (const id of ['quit', 'title-screen']) {
-    element(id).textContent = playtest ? 'Back to editor' : 'Return to title';
+    element(id).textContent = run.mode === 'playtest' ? 'Back to editor' : 'Return to title';
   }
+  element('pause-mode').textContent = { arcade: 'Arcade', campaign: 'Campaign', playtest: 'Playtest' }[run.mode];
   const allowPause = next === 'paused' || next === 'running';
   const pauseLabel = next === 'paused' ? 'Resume game' : 'Pause game';
   for (const button of [pauseButton, fullscreenPause]) {
@@ -232,15 +236,21 @@ function showScreen(next: Screen, focus = true): void {
   target.focus({ preventScroll: true });
 }
 
-function start(): void {
+function start(nextRun: Run): void {
   if (!scene || document.hidden) return;
+  run = nextRun;
   bestAtStart = best;
   input.clear();
   sound.unlock();
   sound.play('start');
-  if (playtest) editor.startPlaytestLog(playtest.scope, playtest.setupName);
   showScreen('running');
-  scene.startRound(playtest, playtest ? editor.recordPlaytestEntry : undefined);
+  if (run.mode === 'playtest') {
+    const { campaign, scope, setupName, start } = run.playtest;
+    editor.startPlaytestLog(scope, setupName);
+    scene.startRound({ campaign, start, onPlaytestEntry: editor.recordPlaytestEntry });
+  } else {
+    scene.startRound(run.mode === 'campaign' ? { campaign: STARTER_CAMPAIGN } : undefined);
+  }
 }
 
 function pause(): void {
@@ -258,18 +268,26 @@ function resume(): void {
 }
 
 function showTitle(): void {
-  const returnToEditor = Boolean(playtest);
-  playtest = undefined;
+  const mode = run.mode;
+  run = { mode: 'arcade' };
   input.clear();
-  showScreen('menu');
+  showScreen('menu', false);
   scene?.showTitle();
-  if (returnToEditor) editor.show();
+  const button = mode === 'campaign' ? campaignButton : startButton;
+  button.focus({ preventScroll: true });
+  if (mode === 'playtest') editor.show();
 }
 
 function confirm(): void {
   if (editor.open) return;
-  if (state === 'menu' || state === 'results') start();
+  if (state === 'menu') start({ mode: document.activeElement === campaignButton ? 'campaign' : 'arcade' });
+  if (state === 'results') start(run);
   if (state === 'paused') resume();
+}
+
+function selectMode(direction: number): void {
+  if (state !== 'menu' || editor.open) return;
+  (direction > 0 ? campaignButton : startButton).focus({ preventScroll: true });
 }
 
 function togglePause(): void {
@@ -302,8 +320,12 @@ function onEvent(event: RoundEvent): void {
     const record = element('record');
     record.hidden = Boolean(round.campaign) || round.peakScore <= bestAtStart;
     element('results-title').textContent = round.campaignCleared
-      ? playtest?.scope === 'wave' ? 'Wave cleared' : 'Campaign cleared'
+      ? run.mode === 'playtest' && run.playtest.scope === 'wave' ? 'Wave cleared' : 'Campaign cleared'
       : 'Game over';
+    const campaignProgress = element('campaign-progress');
+    campaignProgress.hidden = run.mode !== 'campaign';
+    campaignProgress.textContent = `${round.stagesCleared} of ${STARTER_CAMPAIGN.length} stages cleared`;
+    element('again-label').textContent = run.mode === 'campaign' && !round.campaignCleared ? 'Retry campaign' : 'Play again';
     record.textContent = `New high score · ${formatScore(round.peakScore)}`;
     element('final-score').textContent = formatScore(round.score);
     element('final-level').textContent = String(round.level);
@@ -328,12 +350,13 @@ function onEvent(event: RoundEvent): void {
   else if (!('label' in event)) sound.play(event.kind === 'snack' && event.multiplierTenths > 10 ? 'combo' : event.kind);
 }
 
-startButton.addEventListener('click', start);
+startButton.addEventListener('click', () => start({ mode: 'arcade' }));
+campaignButton.addEventListener('click', () => start({ mode: 'campaign' }));
 element('open-editor').addEventListener('click', () => {
   pause();
   editor.show();
 });
-retryButton.addEventListener('click', start);
+retryButton.addEventListener('click', () => start(run));
 resumeButton.addEventListener('click', resume);
 element('quit').addEventListener('click', showTitle);
 element('title-screen').addEventListener('click', showTitle);
@@ -360,7 +383,7 @@ document.addEventListener('keydown', (event) => {
 });
 
 function pollGamepad(): void {
-  input.pollGamepad(confirm, togglePause);
+  input.pollGamepad(confirm, togglePause, selectMode);
   requestAnimationFrame(pollGamepad);
 }
 
@@ -390,6 +413,7 @@ void import('./game/scene.ts').then(({ createGame }) => {
       for (const { flavor, canvas } of fruitCanvases) fruitSprites.set(flavor, canvas.toDataURL());
       showRound(scene.round);
       startButton.disabled = false;
+      campaignButton.disabled = false;
       editor.enablePlaytest();
       requestAnimationFrame(pollGamepad);
     },

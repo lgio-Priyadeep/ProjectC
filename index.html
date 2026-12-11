@@ -69,14 +69,17 @@
                 <p class="eyebrow">Night market arcade</p>
                 <h1 id="game-title"><span>Pantry</span> <span>Panic</span></h1>
                 <p class="tagline">Grab snacks. Dodge trains. Get big.</p>
-                <button class="primary-button" id="start" type="button" disabled><span data-icon="play"></span> Start game</button>
-                <p class="shortcut keyboard-hint">Press <kbd>Enter</kbd> to start</p>
+                <div class="menu-actions">
+                  <button class="primary-button" id="start" type="button" disabled><span data-icon="play"></span> Play arcade</button>
+                  <button class="primary-button campaign-button" id="start-campaign" type="button" disabled>Play campaign</button>
+                </div>
+                <p class="shortcut keyboard-hint"><kbd>Tab</kbd> to choose · <kbd>Enter</kbd> to play</p>
               </div>
             </div>
 
             <div class="overlay" id="paused" hidden aria-labelledby="pause-title">
               <div class="dialog-content">
-                <p class="eyebrow">Night market</p>
+                <p class="eyebrow" id="pause-mode">Arcade</p>
                 <h2 id="pause-title">Paused</h2>
                 <button class="primary-button" id="resume" type="button"><span data-icon="play"></span> Resume game</button>
                 <button class="text-button" id="quit" type="button">Return to title</button>
@@ -86,6 +89,7 @@
             <div class="overlay" id="results" hidden aria-labelledby="results-title">
               <div class="dialog-content">
                 <p class="eyebrow" id="record" hidden>New high score</p>
+                <p class="eyebrow" id="campaign-progress" hidden></p>
                 <h2 id="results-title">Game over</h2>
                 <div class="results-stats">
                   <span>Score<strong id="final-score">0.00</strong></span>
@@ -96,7 +100,7 @@
                   <h3 id="favorite-fruits-title">Favorite fruit</h3>
                   <ol id="favorite-fruit-ranking"></ol>
                 </section>
-                <button class="primary-button" id="again" type="button"><span data-icon="rotate"></span> Play again</button>
+                <button class="primary-button" id="again" type="button"><span data-icon="rotate"></span><span id="again-label">Play again</span></button>
                 <button class="text-button" id="title-screen" type="button">Return to title</button>
               </div>
             </div>
@@ -111,7 +115,7 @@
         <aside class="guide" aria-label="High score and gameplay help">
           <section class="panel best-panel" aria-labelledby="best-label">
             <div class="best-icon" data-icon="trophy" aria-hidden="true"></div>
-            <div><h2 id="best-label">High score</h2><strong class="best-number" id="best">0.00</strong></div>
+            <div><h2 id="best-label">Arcade high score</h2><strong class="best-number" id="best">0.00</strong></div>
           </section>
 
           <section class="panel help-panel" aria-labelledby="help-label">
@@ -197,14 +201,39 @@
           <div id="editor-map" class="editor-map" tabindex="0" role="group" aria-label="Arena layout" aria-describedby="editor-map-help">
             <div id="editor-markers"></div>
           </div>
-          <p id="editor-map-help">Choose a tool and click the arena, or focus it and use arrow keys and Enter. Player start and walls apply to the whole stage. Pickups and trains belong to the selected wave.</p>
+          <p id="editor-map-help">Choose a tool and click the arena, or focus it and use arrow keys and Enter. Player start and walls apply to the whole stage. Zones, pickups, and trains belong to the selected wave.</p>
           <section class="editor-workbench" aria-labelledby="timeline-title">
             <div class="editor-section-header">
               <h3 id="timeline-title">Wave timeline</h3>
               <label>Scale <select id="editor-timeline-scale"><option value="auto">Auto</option><option value="10">10 s</option><option value="30">30 s</option><option value="60">60 s</option><option value="120">120 s</option><option value="300">300 s</option></select></label>
             </div>
-            <p class="editor-hint">Drag a slider to set an event’s start. Times start from the wave or the task that triggers the event.</p>
+            <p class="editor-hint">Drag a slider to set the delay from wave start, task completion, or first entry into the chosen zone.</p>
             <div id="editor-timeline"></div>
+            <details class="editor-patterns">
+              <summary>Encounter patterns</summary>
+              <p class="editor-hint" id="editor-pattern-selection">Check events in the timeline to work with them as a group.</p>
+              <div class="editor-actions">
+                <label>Pattern name <input id="editor-pattern-name" type="text" maxlength="48" /></label>
+                <button id="editor-save-pattern" type="button" disabled>Save pattern</button>
+              </div>
+              <div class="editor-actions">
+                <label>Shift checked delays (seconds) <input id="editor-shift-offset" type="number" min="-300" max="300" step="any" value="0" /></label>
+                <button id="editor-shift-events" type="button" disabled>Shift checked events</button>
+              </div>
+              <div id="editor-saved-patterns" class="editor-patterns-library" hidden>
+                <div class="editor-actions">
+                  <label>Saved pattern <select id="editor-pattern"></select></label>
+                  <button id="editor-remove-pattern" type="button">Remove pattern</button>
+                </div>
+                <div id="editor-pattern-triggers" class="editor-task-fields" role="group" aria-label="Destination task and zone triggers" hidden></div>
+                <p class="editor-hint" id="editor-pattern-trigger-help" hidden></p>
+                <div class="editor-actions">
+                  <label>Placement offset (seconds) <input id="editor-pattern-offset" type="number" min="-300" max="300" step="any" value="0" /></label>
+                  <button id="editor-place-pattern" type="button">Place in this wave</button>
+                </div>
+              </div>
+              <p class="editor-hint editor-pattern-status" id="editor-pattern-status" role="status"></p>
+            </details>
           </section>
           <section class="editor-workbench" aria-labelledby="tasks-title">
             <div class="editor-section-header"><h3 id="tasks-title">Mini-tasks</h3><button id="editor-add-task" type="button">Add task</button></div>
@@ -213,7 +242,8 @@
               <div class="editor-task-fields">
                 <label>Task <select id="editor-task"></select></label>
                 <label>Task name <input id="editor-task-name" maxlength="48"></label>
-                <label>Objective <select id="editor-task-goal"><option value="reach">Reach a beacon</option><option value="collect">Collect snacks</option><option value="survive">Survive</option><option value="dodge">Dodge trains</option></select></label>
+                <label>Objective <select id="editor-task-goal"><option value="reach">Reach a beacon</option><option value="collect">Collect snacks</option><option value="survive">Survive</option><option value="dodge">Dodge trains</option><option value="hold">Hold a zone</option></select></label>
+                <label id="editor-task-zone-field" hidden>Zone <select id="editor-task-zone"></select></label>
                 <label id="editor-task-amount-field"><span id="editor-task-amount-label">Target</span><input id="editor-task-amount" type="number" min="1" max="300" step="1"></label>
                 <label>Deadline (seconds, 0 for none)<input id="editor-task-deadline" type="number" min="0" max="300" step="0.1"></label>
               </div>
@@ -268,6 +298,10 @@
             <div class="editor-position-fields">
               <label>Position X (%) <input id="editor-position-x" type="number" min="0" max="100" step="0.1"></label>
               <label>Position Y (%) <input id="editor-position-y" type="number" min="0" max="100" step="0.1"></label>
+            </div>
+            <div id="editor-zone-fields" hidden>
+              <label>Zone name <input id="editor-zone-name" maxlength="48"></label>
+              <label>Zone radius (arena units) <input id="editor-zone-radius" type="number" step="1"></label>
             </div>
             <div id="editor-spawn-fields" hidden>
               <label>Trigger <select id="editor-trigger"></select></label>

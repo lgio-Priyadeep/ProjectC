@@ -1,5 +1,8 @@
-import type { Point, TokenKind } from './round.ts';
+import type { TokenKind } from './round.ts';
+import { createWallLayout, playerRadiusAtLevel, TARGET_RADIUS, type Point } from './arena-geometry.ts';
 import { PICKUP_READY_AGE, SIMULATION_TICK } from './timing.ts';
+
+export { CUSTOM_WIDTH, WALL_SIZE, TARGET_RADIUS } from './arena-geometry.ts';
 
 export const TRAIN_DIRECTIONS = ['right', 'left', 'down', 'up'] as const;
 export type TrainDirection = typeof TRAIN_DIRECTIONS[number];
@@ -16,7 +19,7 @@ export interface PowerUp {
   color?: string;
 }
 
-export const TASK_NAMES = { reach: 'Reach a beacon', collect: 'Collect snacks', survive: 'Survive', dodge: 'Dodge trains' } as const;
+export const TASK_NAMES = { reach: 'Reach a beacon', collect: 'Collect snacks', survive: 'Survive', dodge: 'Dodge trains', hold: 'Hold a zone' } as const;
 export type TaskGoal = keyof typeof TASK_NAMES;
 
 export interface MiniTask {
@@ -26,9 +29,17 @@ export interface MiniTask {
   amount: number;
   deadline: number;
   point: Point | null;
+  zoneId?: string;
 }
 
-export type Spawn = { at: number; point: Point; count?: number; every?: number; afterTask?: string } & (
+export interface EncounterZone {
+  id: string;
+  name: string;
+  point: Point;
+  radius: number;
+}
+
+export type Spawn = { at: number; point: Point; count?: number; every?: number; afterTask?: string; onZone?: string } & (
   | { kind: TokenKind; lifetime?: number }
   | { kind: 'powerup'; lifetime?: number; power: PowerUp }
   | { kind: 'train'; direction: TrainDirection; warning: number; speed?: number }
@@ -42,6 +53,7 @@ export interface Wave {
   target: Point | null;
   spawns: Spawn[];
   tasks?: MiniTask[];
+  zones?: EncounterZone[];
   bossDelay?: number;
   bossRest?: number;
   tasksOnce?: boolean;
@@ -56,9 +68,8 @@ export interface Stage {
 
 export type Campaign = Stage[];
 
-export const CUSTOM_WIDTH = 760;
-export const WALL_SIZE = 54;
-export const TARGET_RADIUS = 19;
+export const MIN_ZONE_RADIUS = 24;
+export const MAX_ZONE_RADIUS = 120;
 
 export function newWave(number: number): Wave {
   return { name: `Wave ${number}`, goal: 'survive', amount: 10, window: 5, target: null, spawns: [], tasks: [] };
@@ -68,20 +79,46 @@ export function newStage(number: number): Stage {
   return { name: `Stage ${number}`, start: { x: 0.5, y: 0.5 }, walls: [], waves: [newWave(1)] };
 }
 
-export function validateCampaign(campaign: Campaign): string {
+export function validateCampaign(campaign: Campaign, startLevel = 1): string {
+  const playerRadius = playerRadiusAtLevel(startLevel);
+  const touchRadius = playerRadius + TARGET_RADIUS;
   for (const stage of campaign) {
+    const layout = createWallLayout(stage.walls, playerRadius);
+    if (layout.startInsideWall(stage.start)) return `${stage.name} · Player start is inside a wall. Move the start or the wall.`;
     for (const wave of stage.waves) {
       const label = `${stage.name} · ${wave.name}`;
       const tasks = wave.tasks ?? [];
+      const zones = new Map(wave.zones?.map((zone) => [zone.id, zone]));
+      if (wave.spawns.some(({ afterTask, onZone }) => afterTask && onZone)) {
+        return `${label} has an event with two triggers. Choose one trigger on the timeline.`;
+      }
       if (wave.spawns.some(({ afterTask }) => afterTask && !tasks.some(({ id }) => id === afterTask))) {
         return `${label} has an event linked to a removed task. Change its trigger on the timeline.`;
       }
+      if (wave.spawns.some(({ onZone }) => onZone && !zones.has(onZone))) {
+        return `${label} has an event linked to a removed zone. Change its trigger on the timeline.`;
+      }
+      const checkedZones = new Set<string>();
       let snacksNeeded = 0;
       let dodgesNeeded = 0;
       for (const [i, task] of tasks.entries()) {
         if (task.kind === 'reach' && !task.point) return `${label} · ${task.name} needs a beacon on the map.`;
+        if (task.kind === 'reach' && task.point && !layout.hasContactSpace(task.point, touchRadius)) {
+          return `${label} · ${task.name}: No room to reach the beacon. Move it clear of walls and arena edges.`;
+        }
+        if (task.kind === 'hold') {
+          const zone = task.zoneId ? zones.get(task.zoneId) : undefined;
+          if (!zone) return `${label} · ${task.name} needs a zone on the map.`;
+          if (!checkedZones.has(zone.id) && !layout.hasContactSpace(zone.point, zone.radius, true)) {
+            return `${label} · ${task.name}: No room to enter zone “${zone.name}”. Move or enlarge the zone.`;
+          }
+          checkedZones.add(zone.id);
+        }
         if (task.kind === 'survive' && task.deadline && task.deadline < task.amount) {
           return `${label} · ${task.name} needs a deadline at least as long as its survival goal.`;
+        }
+        if (task.kind === 'hold' && task.deadline && task.deadline < task.amount) {
+          return `${label} · ${task.name} needs a deadline at least as long as its hold time.`;
         }
         const previous = new Set(tasks.slice(0, i).map(({ id }) => id));
         const available = wave.spawns.filter(({ afterTask }) => !afterTask || previous.has(afterTask));
@@ -109,6 +146,17 @@ export function validateCampaign(campaign: Campaign): string {
         }
       }
       if (wave.goal === 'boss' && !wave.target) return `${label} needs a boss switch on the map.`;
+      if (wave.goal === 'boss' && wave.target && !layout.hasContactSpace(wave.target, touchRadius)) {
+        return `${label} · No room to reach the boss switch. Move it clear of walls and arena edges.`;
+      }
+      for (const { onZone } of wave.spawns) {
+        if (!onZone || checkedZones.has(onZone)) continue;
+        const zone = zones.get(onZone)!;
+        if (!layout.hasContactSpace(zone.point, zone.radius, true)) {
+          return `${label} · No room to enter trigger zone “${zone.name}”. Move or enlarge the zone.`;
+        }
+        checkedZones.add(onZone);
+      }
       if (wave.goal === 'collect') {
         const count = countSpawns(wave.spawns, (spawn) => isSnack(spawn) && canCollect(spawn));
         if (count < wave.amount) return `${label} needs at least ${wave.amount} fresh snacks.`;
@@ -134,7 +182,8 @@ function countTaskSpawns(available: Spawn[], tasks: MiniTask[], index: number, s
     const origin = spawn.afterTask ? tasks.findIndex(({ id }) => id === spawn.afterTask) + 1 : 0;
     const preceding = tasks.slice(origin, index);
     // Bound the time since this trigger. Movement, pickup order, and train travel still require a playtest.
-    const earliest = preceding.reduce((time, task) => time + (task.kind === 'survive' ? task.amount : 0), 0);
+    const earliest = spawn.onZone ? 0 : preceding.reduce((time, task) =>
+      time + (task.kind === 'survive' || task.kind === 'hold' ? task.amount : 0), 0);
     const latest = preceding.reduce((time, task) => time +
       (task.kind === 'survive' ? task.amount : task.deadline || Infinity) + SIMULATION_TICK, 0);
     const cutoff = deadline ? latest + deadline + SIMULATION_TICK : Infinity;

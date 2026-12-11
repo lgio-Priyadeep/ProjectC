@@ -2,19 +2,21 @@
 
 [Developer documentation](../README.md#developer-documentation) · [Architecture](architecture.md) · [Level editor guide](level-editor.md) · [Testing](testing.md)
 
-Pantry Panic has two ways to play. **Start game** opens arcade survival with randomized spawns and a local high score. **Level editor** lets you playtest authored stages, waves, and boss phases. Both modes share movement, pickups, damage, scoring, and fruit-level progression. A fruit level raises difficulty during a run. A campaign stage is a map with its own authored waves. All movement values use logical arena units. Durations use seconds of active simulation. [Round model](../src/game/round.ts)
+**Play arcade** opens arcade survival with randomized spawns and a local high score. **Play campaign** starts the bundled three-stage campaign. **Level editor** lets you playtest your own stages, waves, and boss phases. All runs share movement, pickups, damage, scoring, and fruit-level progression. A fruit level raises difficulty during a run. A campaign stage is a map with its own authored waves. All movement values use logical arena units. Durations use seconds of active simulation. [Round model](../src/game/round.ts)
 
 ## Round state
 
 | Field | Initial value | Behavior |
 | --- | --- | --- |
-| `player` | Center in arcade or the authored stage start, facing right, radius `10`, zero velocity | Normal movement and train knockback contribute separately to position. |
+| `player` | Center in arcade or the authored stage start, facing right, zero velocity | The default level-one radius is `10`. Normal movement and train knockback contribute separately to position. |
 | `lives` | `3` | The round ends as soon as this reaches zero. |
 | `score` and `peakScore` | `0` internally, `0.00` on screen | Both use integer hundredths of a score point. Rotten fruit can lower the current score. The arcade high score follows the arcade run's peak. |
 | `level` and `levelProgressHundredths` | Level `1`, `0/15` progress | Progress uses integer hundredths of a fruit point. At `1500` hundredths the level advances and carries forward any surplus. |
 | Sweep (`globalStreak`) and `localStreak` | Both `0` | Sweep counts fresh pickups since the last streak reset. The local streak counts consecutive fresh pickups of one flavor. The round also tracks the best Sweep. |
 | `shieldTime` and `trainRecovery` | `0` | The shield and train recovery have independent countdowns. |
 | `seconds` | `0` | Pausing freezes the simulation clock and all gameplay timers. |
+
+Editor playtests can override the initial level, progress, score, lives, and snack slowdown. The starting level determines the initial player radius and movement multipliers. [Starting setups](level-editor.md#playtest-and-save)
 
 ## Food and shield pickups
 
@@ -55,7 +57,7 @@ The current level's size multiplier affects trains, harmful fruit, shields, and 
 
 ## Spawn schedules and trajectories
 
-**Start game** uses the following randomized schedules. Campaign playtests use their authored event lists.
+Arcade uses the following randomized schedules. The bundled campaign and editor playtests use authored event lists.
 
 | Object | First attempt | Later schedule |
 | --- | ---: | --- |
@@ -117,7 +119,17 @@ Collision detection samples entity positions on each fixed tick. The game applie
 
 ## Authored campaigns
 
-A full campaign starts at the first stage. A wave playtest starts at the selected stage's player start and ends after that wave. Either scope applies the selected starting setup at the beginning of the run. In a full campaign, waves run in order, then the next stage starts at its placed player start. Changing stages resets facing, player velocity, and knockback. Changing waves on the same stage preserves movement state. Both transitions clear existing trains and pickups. Score, lives, fruit level and progress, streaks, snack slowdown, train recovery, and remaining protection and power effects carry through the run. Clearing the final wave ends the playtest successfully. [Starting setups](level-editor.md#playtest-and-save)
+The bundled campaign starts at Market Gate with three lives, Level 1, and zero score. The active objective appears at the bottom of the playfield and the footer shows the current stage number. A full editor playtest starts at the first stage of the draft. A wave playtest starts at the selected stage's player start and ends after that wave. Both editor playtest scopes apply the selected starting setup. [Starting setups](level-editor.md#playtest-and-save)
+
+| Stage and wave | Objective |
+| --- | --- |
+| Market Gate · Snack Run | Collect three fresh snacks. A rotten pickup sits below the route. |
+| Rail Crossing · Rush Hour | Survive 14 seconds of horizontal and vertical train passes. A shield spawns at the start and stays on the field for up to eight seconds. |
+| Signal House · Switchmaster | Reach the Signal check beacon within eight seconds, let the trains pass, then hit the switch twice. The switch opens for five seconds after a half-second delay. Later attacks replay the train schedule after a 1.25-second rest and retain the completed beacon task. |
+
+[Bundled campaign data](../src/game/starter-campaign.ts)
+
+Waves run in order. The next stage starts at its placed player start and resets facing, player velocity, and knockback. Changing waves on the same stage preserves movement state. Both transitions clear existing trains and pickups. Score, lives, fruit level and progress, streaks, snack slowdown, train recovery, and remaining protection and power effects carry through the run. Clearing the final wave completes the campaign.
 
 ### Map and events
 
@@ -125,7 +137,8 @@ The logical arena is `760 × 600`. Authored walls constrain player movement and 
 
 - A spawn uses its placed point, or its placed lane and entry direction for a train. Authored pickups are stationary. A pickup becomes collectible from age `0.24 s`. It disappears at its configured field lifetime, on collection, on transition to the next wave, or on an attack restart. A lifetime of zero omits time-based expiry.
 - Authored fresh fruit takes the current fruit size tier when it spawns and retains that tier. It stays on the map as the player grows, subject to its lifetime and wave or attack transitions. The shared fruit-progress formula can award less than `0.75` points when the fruit is more than three tiers below the player.
-- Repeats use the event's delay plus the repeat interval for each occurrence after the first. A trigger can be wave or attack start, or completion of a named mini-task. The simulation releases each spawn on the first eligible spawn update. Since task completion follows collision processing, a zero-delay task-triggered event spawns on a subsequent tick.
+- Repeats use the event's delay plus the repeat interval for each occurrence after the first. Time zero is wave or attack start, task completion, or zone entry. The simulation releases each spawn on the first eligible spawn update. Since task completion follows collision processing, a zero-delay task-triggered event spawns on a subsequent tick.
+- A zone trigger begins when the player's center first reaches the circle, including its edge, during an active attempt. Starting inside counts even if the first movement tick exits the zone. A zero-delay zone event can spawn on its trigger tick. Further entries during the same attempt keep the original schedule. A restart rearms zone triggers.
 - An authored train uses its configured base speed and warning. An event with no saved speed uses `235` units per second. The current fruit-level movement multiplier applies to travel. The warning and event timings use the simulation clock directly.
 
 ### Wave goals, tasks, and bosses
@@ -135,11 +148,14 @@ The logical arena is `760 × 600`. Authored walls constrain player movement and 
 | Survive wave | Stay alive for the configured duration from wave start and finish all mini-tasks. |
 | Collect wave | Pick up the configured count of fresh snacks during the wave and finish all mini-tasks. Each fresh pickup counts once for the wave regardless of fruit progress value. |
 | Reach, collect, survive, or dodge task | Touch the active beacon, collect the required fresh snacks, survive for the required time from task activation, or let the required number of trains exit without contact. Each mini-task starts when the previous one completes. |
+| Hold a zone task | Keep the player's center inside the assigned circle for the required continuous time while the task is active. Leaving resets hold progress while the deadline continues. |
 | Boss phase | Finish the mini-tasks and defeat the phase by touching the open switch for the configured number of hits. |
 
-The task deadline counts from activation. If it expires before completion, the wave restarts from its first task, rebuilds its event schedule, clears current trains and pickups, and resets the wave snack count. A configured boss rest delays the restarted schedule. The run keeps score, lives, position, and any boss hits already earned. Movement and timed effects continue during the rest. Task completion on the deadline tick takes precedence over timeout.
+The task deadline counts from activation. If it expires before completion, the wave restarts from its first task, rebuilds its event schedule, clears current trains and pickups, and resets the wave snack count. A configured boss rest delays the restarted schedule. The run keeps score, lives, position, and any boss hits already earned. Movement and timed effects continue during the rest. Task completion on the deadline tick takes precedence over timeout. A hold counts only while its own task is active, even when the player entered the zone earlier.
 
 The boss switch can begin opening once all mini-tasks finish and all scheduled or active trains have cleared. Any opening delay runs before the vulnerability window. Touching the open switch deals one hit. If the switch closes without a hit, or if the hit leaves the phase active, the attack clears current trains and pickups and restarts after its configured rest. For another hit, step off the switch while the new attack is active and its mini-tasks are complete, then touch it during the open window. **Complete once** preserves completed tasks on hit and missed-window restarts and queues their linked events from the new attack start. **Repeat each attack** resets the tasks for each attack. Each new boss phase starts its own hit count.
+
+An unentered zone's trains do not delay the boss switch. If a zone schedules a train during the opening delay or the open window, the switch waits for the resulting attack and then runs its full opening delay again.
 
 ### Power-ups
 
@@ -156,6 +172,6 @@ Speed boost and slow trains can be active together. Recollecting either effect r
 
 During play, the arena HUD shows Sweep and, after the first fresh pickup, the last fruit's sprite. The sprite stays visible when a hazard resets the streak. The score multiplier appears beside it whenever it exceeds `1×`.
 
-Results show final score, final level, and Best Sweep. Favorite fruit shows sprites and counts for up to two fresh flavors ranked by total pickups during the run. Ties follow Bao, Berry, Citrus order. The section appears after at least one fresh pickup. Losing all lives shows **Game over**. Clearing an authored run shows **Wave cleared** or **Campaign cleared**, depending on the playtest scope.
+Results show final score, final level, and Best Sweep. Favorite fruit shows sprites and counts for up to two fresh flavors ranked by total pickups during the run. Ties follow Bao, Berry, Citrus order. The section appears after at least one fresh pickup. Losing all lives shows **Game over**. Finishing a full campaign shows **Campaign cleared**. Finishing a single-wave playtest shows **Wave cleared**. The bundled campaign's results show the number of stages cleared.
 
-Each fresh pickup updates the run's peak after applying any level bonus. The arcade high score tracks that peak during arcade play, and Game Over shows a new record when the peak exceeds the arcade high score at the start of the run. A rotten pickup can lower the final score below the record. **Play again** starts the same mode fresh. **Return to title** resets the arcade preview, and **Back to editor** restores the editor selection after a playtest. [Storage details](architecture.md#local-persistence)
+Each fresh pickup updates the run's peak after applying any level bonus. The arcade high score tracks that peak during arcade play, and Game Over shows a new record when the peak exceeds the arcade high score at the start of the run. A rotten pickup can lower the final score below the record. **Play again** starts the same mode fresh. **Retry campaign** starts a new run at Market Gate. **Return to title** opens the mode selection, and **Back to editor** restores the editor selection after a playtest. [Storage details](architecture.md#local-persistence)

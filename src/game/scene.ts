@@ -3,7 +3,13 @@ import { drawMarket, drawPlayer, drawShieldTimer, drawToken, drawTrain, palette,
 import { CUSTOM_WIDTH, POWER_COLORS, TARGET_RADIUS, WALL_SIZE, type Campaign } from './campaign.ts';
 import { FIELD_HEIGHT, formatScore, NARROW_FIELD, Round, SHIELD_DURATION, WIDE_FIELD, type PlaytestEntry, type Point, type RoundEvent, type TokenKind } from './round.ts';
 import { SIMULATION_TICK } from './timing.ts';
-import type { PlaytestRun } from './playtest.ts';
+import type { PlaytestStart } from './playtest.ts';
+
+interface AuthoredRound {
+  campaign: Campaign;
+  start?: PlaytestStart;
+  onPlaytestEntry?: (entry: PlaytestEntry) => void;
+}
 
 interface SceneOptions {
   parent: HTMLElement;
@@ -58,8 +64,8 @@ export class MarketScene extends Phaser.Scene {
     this.options.onReady(this);
   }
 
-  startRound(playtest?: PlaytestRun, onPlaytestEntry?: (entry: PlaytestEntry) => void): void {
-    this.reset(false, playtest, onPlaytestEntry);
+  startRound(authored?: AuthoredRound): void {
+    this.reset(false, authored);
     this.running = true;
   }
 
@@ -99,9 +105,9 @@ export class MarketScene extends Phaser.Scene {
     this.options.onFrame(this.round);
   }
 
-  private reset(preview: boolean, playtest?: PlaytestRun, onPlaytestEntry?: (entry: PlaytestEntry) => void): void {
-    const campaign = playtest?.campaign;
-    this.round = new Round(this.measureWidth(campaign), Math.random, campaign, onPlaytestEntry, playtest?.start);
+  private reset(preview: boolean, authored?: AuthoredRound): void {
+    const campaign = authored?.campaign;
+    this.round = new Round(this.measureWidth(campaign), Math.random, campaign, authored?.onPlaytestEntry, authored?.start);
     this.preview = preview;
     this.accumulator = 0;
     this.particles = [];
@@ -177,6 +183,12 @@ export class MarketScene extends Phaser.Scene {
     }
 
     const scale = this.round.sizeMultiplier;
+    for (const zone of this.round.zones) {
+      const color = zone.active ? palette.cyan : palette.lime;
+      const alpha = zone.active ? 0.95 : zone.entered ? 0.3 : 0.65;
+      g.fillStyle(color, zone.active ? 0.18 : 0.07).fillCircle(zone.point.x, zone.point.y, zone.radius);
+      g.lineStyle(zone.active ? 3 : 2, color, alpha).strokeCircle(zone.point.x, zone.point.y, zone.radius);
+    }
     for (const wall of this.round.walls) {
       const x = wall.x - WALL_SIZE / 2;
       const y = wall.y - WALL_SIZE / 2;

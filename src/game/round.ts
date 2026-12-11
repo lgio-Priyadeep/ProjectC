@@ -1,11 +1,12 @@
-import { POWER_NAMES, TARGET_RADIUS, WALL_SIZE, type Campaign, type PowerUp, type Spawn, type Wave } from './campaign.ts';
+import { POWER_NAMES, type Campaign, type EncounterZone, type PowerUp, type Spawn, type Wave } from './campaign.ts';
+import { FIELD_HEIGHT, PADDING, playerRadiusAtLevel, projectArenaPoint, SIZE_GROWTH, TARGET_RADIUS, wallClearance,
+  type Point } from './arena-geometry.ts';
 import { WaveSequence } from './wave-sequence.ts';
 import { PICKUP_READY_AGE } from './timing.ts';
 import { FRUIT_PER_LEVEL, FRUIT_POINT_SCALE, MAX_PICKUP_SPEED_PENALTY, SCORE_POINT_SCALE, type PlaytestStart } from './playtest.ts';
 
 export { FRUIT_PER_LEVEL, FRUIT_POINT_SCALE } from './playtest.ts';
-
-export type Point = { x: number; y: number };
+export { FIELD_HEIGHT, PADDING, type Point } from './arena-geometry.ts';
 export type Flavor = 'bao' | 'berry' | 'citrus';
 export type TokenKind = Flavor | 'rotten' | 'deadly' | 'shield';
 
@@ -50,11 +51,9 @@ export interface PlaytestEntry {
   message: string;
 }
 
-export const FIELD_HEIGHT = 600;
 export const WIDE_FIELD = 960;
 export const NARROW_FIELD = 540;
 export const FLAVORS: readonly Flavor[] = ['bao', 'berry', 'citrus'];
-export const PADDING = { x: 45, y: 54 };
 export const TRAIN_HALF_LENGTH = 45;
 export const TRAIN_HALF_WIDTH = 19;
 export const ROTTEN_PROGRESS_LOSS = 1.25 * FRUIT_POINT_SCALE;
@@ -63,11 +62,9 @@ export const SHIELD_DURATION = 4;
 const TRAIN_FREQUENCY_MULTIPLIER = 1.5;
 const FRUIT_MIN_SPEED = 75;
 const FRUIT_MAX_SPEED = 130;
-const START_PLAYER_RADIUS = 10;
 const FRESH_SPEED_PENALTY = 1.4025;
 const ROTTEN_SPEED_RELIEF = 5.775;
 const TOKEN_RADIUS = 14;
-const SIZE_GROWTH = 1.1;
 const FRUIT_SCORE_GROWTH = 1.25;
 const ROTTEN_SCORE_MULTIPLIER = 1.25;
 const PROGRESS_PER_LEVEL = FRUIT_PER_LEVEL * FRUIT_POINT_SCALE;
@@ -123,6 +120,7 @@ export class Round {
   private switchLogged = false;
   private pendingStart = '';
   private sequence?: WaveSequence;
+  private zoneLocations: EncounterZone[] = [];
   private dodgedTrains = 0;
   private effects: Partial<Record<'haste' | 'slow', { until: number; strength: number }>> = {};
   campaignCleared = false;
@@ -158,6 +156,10 @@ export class Round {
     return this.lives === 0 || this.campaignCleared;
   }
 
+  get stagesCleared(): number {
+    return this.stageIndex + Number(this.campaignCleared);
+  }
+
   private get wave(): Wave {
     return this.campaign![this.stageIndex].waves[this.waveIndex];
   }
@@ -176,6 +178,24 @@ export class Round {
       ? this.arenaPoint(task.point) : null;
   }
 
+  get zones(): (EncounterZone & { active: boolean; entered: boolean })[] {
+    const task = this.sequence?.task;
+    return this.zoneLocations.map((zone) => ({
+      ...zone,
+      active: this.seconds >= this.waveStarted && task?.kind === 'hold' && zone.id === task.zoneId,
+      entered: this.sequence!.hasEnteredZone(zone.id),
+    }));
+  }
+
+  private insideZone({ point, radius }: EncounterZone): boolean {
+    return Math.hypot(this.player.x - point.x, this.player.y - point.y) <= radius;
+  }
+
+  private insideHoldZone(): boolean {
+    const task = this.sequence?.task;
+    return task?.kind === 'hold' && this.zoneLocations.some((zone) => zone.id === task.zoneId && this.insideZone(zone));
+  }
+
   get activePowers(): string {
     return (['haste', 'slow'] as const).flatMap((kind) => {
       const effect = this.effects[kind];
@@ -190,7 +210,7 @@ export class Round {
     const task = this.seconds >= this.waveStarted ? this.sequence?.description(this.seconds) : '';
     if (goal === 'boss') {
       const next = this.seconds < this.waveStarted ? `Next attack in ${Math.ceil(this.waveStarted - this.seconds)}s`
-        : task || (this.switchOpen ? `Touch the switch! ${Math.ceil(this.switchCloses - this.seconds)}s`
+        : task || (this.switchOpen ? `${this.switchArmed ? 'Touch the switch!' : 'Step off the switch'} · ${Math.ceil(this.switchCloses - this.seconds)}s`
           : this.switchOpens !== undefined ? `Switch opens in ${Math.ceil(this.switchOpens - this.seconds)}s` : 'Dodge the attack');
       return `${label} · Hits ${this.bossHits}/${amount} · ${next}`;
     }
@@ -200,12 +220,7 @@ export class Round {
   }
 
   private arenaPoint(point: Point): Point {
-    const insetX = PADDING.x + WALL_SIZE / 2;
-    const insetY = PADDING.y + WALL_SIZE / 2;
-    return {
-      x: insetX + point.x * (this.width - 2 * insetX),
-      y: insetY + point.y * (FIELD_HEIGHT - 2 * insetY),
-    };
+    return projectArenaPoint(point, this.width);
   }
 
   private enterStage(): void {
@@ -220,6 +235,7 @@ export class Round {
     this.wavePickups = 0;
     this.bossHits = 0;
     this.switchArmed = true;
+    this.zoneLocations = (this.wave.zones ?? []).map((zone) => ({ ...zone, point: this.arenaPoint(zone.point) }));
     this.sequence = new WaveSequence(this.wave);
     this.restartPattern();
     this.pendingStart = 'Wave started';
@@ -267,7 +283,7 @@ export class Round {
     this.note(`${pickupName(this.tokens[this.tokens.length - 1])} spawned`);
   }
 
-  private advanceCampaign(events: RoundEvent[]): void {
+  private advanceCampaign(events: RoundEvent[], holdStart: number): void {
     const { goal, amount, window, bossDelay = 0, bossRest = 0, tasksOnce = false } = this.wave;
     if (this.seconds < this.waveStarted) return;
     const snacks = events.filter(({ kind }) => kind === 'snack').length;
@@ -275,7 +291,8 @@ export class Round {
     const beacon = this.taskBeacon;
     const reached = Boolean(beacon && Math.hypot(this.player.x - beacon.x, this.player.y - beacon.y) < this.playerRadius + TARGET_RADIUS);
     const task = this.sequence!.task;
-    const taskState = this.sequence!.update(this.seconds, snacks, this.dodgedTrains, reached);
+    const taskState = this.sequence!.update(this.seconds, snacks, this.dodgedTrains, reached,
+      this.insideHoldZone() ? holdStart : undefined);
     if (taskState === 'expired') {
       this.note(`Task timed out: ${task!.name}`);
       this.wavePickups = 0;
@@ -293,7 +310,14 @@ export class Round {
     if (goal === 'collect' && this.wavePickups < amount) return;
     if (goal === 'boss') {
       const target = this.bossSwitch!;
-      if (this.switchOpens === undefined && !this.sequence!.attacksPending && !this.trains.length) {
+      const attacksPending = this.sequence!.attacksPending || this.trains.length > 0;
+      if (attacksPending && this.switchOpens !== undefined && this.switchCloses > this.seconds) {
+        this.switchOpens = undefined;
+        this.switchCloses = 0;
+        this.switchLogged = false;
+        this.note('Boss switch interrupted by a zone attack');
+      }
+      if (this.switchOpens === undefined && !attacksPending) {
         this.switchOpens = this.seconds + bossDelay;
         this.switchCloses = this.switchOpens + window;
       }
@@ -356,8 +380,7 @@ export class Round {
   }
 
   get playerRadius(): number {
-    const room = Math.min(this.width / 2 - PADDING.x, FIELD_HEIGHT / 2 - PADDING.y);
-    return Math.min(START_PLAYER_RADIUS * this.sizeMultiplier, room / 2);
+    return playerRadiusAtLevel(this.level, this.width);
   }
 
   resize(width: number): void {
@@ -376,6 +399,7 @@ export class Round {
   step(dt: number, input: Point): RoundEvent[] {
     if (this.ended) return [];
     const events: RoundEvent[] = [];
+    const startedInHoldZone = this.insideHoldZone();
     this.seconds += dt;
     if (this.shielded) {
       const remaining = this.shieldTime - dt;
@@ -383,13 +407,23 @@ export class Round {
     }
     this.trainRecovery = Math.max(0, this.trainRecovery - dt);
     this.rottenFlash = Math.max(0, this.rottenFlash - dt);
+    const activeAttempt = this.seconds + 1e-9 >= this.waveStarted;
+    const zonesAtStart = activeAttempt && this.pendingStart ? this.zoneLocations.filter((zone) => this.insideZone(zone)) : undefined;
     this.movePlayer(dt, input);
 
     if (this.sequence) {
-      if (this.pendingStart && this.seconds + 1e-9 >= this.waveStarted) {
+      if (this.pendingStart && activeAttempt) {
         this.note(this.pendingStart);
         this.pendingStart = '';
         this.noteTaskStart();
+      }
+      if (activeAttempt) {
+        for (const zone of this.zoneLocations) {
+          if (!this.sequence.hasEnteredZone(zone.id) && (this.insideZone(zone) || zonesAtStart?.includes(zone))) {
+            this.sequence.enterZone(zone.id, this.seconds);
+            this.note(`Zone entered: ${zone.name}`);
+          }
+        }
       }
       this.sequence.spawnReady(this.seconds, (spawn) => this.spawnAuthored(spawn));
     } else {
@@ -409,7 +443,7 @@ export class Round {
     }
     this.dodgedTrains = 0;
     if (!this.ended) this.updateTrains(dt, events);
-    if (this.campaign && !this.ended) this.advanceCampaign(events);
+    if (this.campaign && !this.ended) this.advanceCampaign(events, this.seconds - (startedInHoldZone ? dt : 0));
     if (this.lives === 0) this.note('Run ended: no lives left');
     return events;
   }
@@ -453,7 +487,7 @@ export class Round {
 
   private stopAtWall(axis: keyof Point, across: keyof Point, next: number, radius: number): number {
     const from = this.player[axis];
-    const half = WALL_SIZE / 2 + radius;
+    const half = wallClearance(radius);
     for (const wall of this.walls) {
       if (Math.abs(this.player[across] - wall[across]) >= half) continue;
       const near = wall[axis] - half;

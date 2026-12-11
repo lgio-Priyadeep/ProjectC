@@ -10,6 +10,7 @@ export class GameInput {
   private origin: Point = { x: 0, y: 0 };
   private pad: Gamepad | null = null;
   private buttons = { confirm: false, pause: false };
+  private menuDirection = 0;
 
   constructor(private target: HTMLElement, private joystick: HTMLElement, private active: () => boolean) {
     document.addEventListener('keydown', (event) => {
@@ -45,14 +46,20 @@ export class GameInput {
     return { x: axisX * strength, y: axisY * strength };
   }
 
-  pollGamepad(onConfirm: () => void, onPause: () => void): void {
+  pollGamepad(onConfirm: () => void, onPause: () => void, onNavigate: (direction: number) => void): void {
     this.pad = Array.from(navigator.getGamepads?.() ?? []).find((pad) => pad?.connected && pad.mapping === 'standard') ?? null;
     const confirm = this.pad?.buttons[0]?.pressed ?? false;
     const pause = this.pad?.buttons[9]?.pressed ?? false;
+    const x = this.pad?.axes[0] ?? 0;
+    const left = this.pad?.buttons[14]?.pressed || x < -0.5;
+    const right = this.pad?.buttons[15]?.pressed || x > 0.5;
+    const direction = Number(right) - Number(left);
+    if (direction && direction !== this.menuDirection) onNavigate(direction);
     if (pause && !this.buttons.pause) onPause();
     else if (confirm && !this.buttons.confirm) onConfirm();
     this.buttons.confirm = confirm;
     this.buttons.pause = pause;
+    this.menuDirection = direction;
   }
 
   clear(): void {

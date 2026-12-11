@@ -15,7 +15,7 @@ npm ci
 npm run dev
 ```
 
-Open the URL printed by Vite. The dev and preview servers bind to `127.0.0.1` and default to ports `5173` and `4173`, respectively. Choose **Start game** for arcade or **Level editor** for authored campaigns. Keep the same protocol, hostname, port, and browser profile to reopen a local draft. To move a draft between dev, preview, and another device, export and import its level file. Localhost and HTTPS provide the secure browser context used to create task and setup IDs. Install the native toolchain for each platform you plan to build. [Editor drafts and level files](level-editor.md#undo-edits-and-move-levels-between-browsers) · [Vite 7 deployment guide](https://v7.vite.dev/guide/static-deploy) · [Capacitor 8 requirements](https://capacitorjs.com/docs/updating/8-0)
+Open the URL printed by Vite. The dev and preview servers bind to `127.0.0.1` and default to ports `5173` and `4173`, respectively. Choose **Play arcade** for randomized survival, **Play campaign** for the bundled three-stage campaign, or **Level editor** to author and playtest a draft. Keep the same protocol, hostname, port, and browser profile to reopen a local draft. To move a draft between dev, preview, and another device, export and import its level file. Loopback URLs and HTTPS provide the secure browser context used by `crypto.randomUUID()` when the editor creates IDs. [Editor drafts and level files](level-editor.md#undo-edits-and-move-levels-between-browsers) · [Vite 7 deployment guide](https://v7.vite.dev/guide/static-deploy)
 
 ### Tooling and libraries
 
@@ -36,12 +36,12 @@ Check the package manifest for the Node minimum, scripts, and dependency ranges.
 | --- | --- | --- |
 | `npm ci` | Installs versions from the package lock. | `node_modules/` |
 | `npm run dev` | Serves source with Vite for local development. | Loopback development URL |
-| `npm test` | Runs the arcade, campaign, level-file, and edit-history tests with Node's built-in runner. | Console results and exit status |
+| `npm test` | Runs the arcade, campaign, level-file, history, pattern, geometry, and zone tests with Node's built-in runner. | Console results and exit status |
 | `npm run build` | Runs `tsc --noEmit`, then `vite build`, then `node scripts/build-offline.mjs`. | `dist/`, including `sw.js` |
 | `npm run preview` | Serves the last completed `dist/` build for local testing. | Loopback production-preview URL |
 | `npm run native:sync` | Runs the production build and then `cap sync`. | Bundled assets and updated project metadata in both native projects |
 
-For a repeatable preview on a separate origin, choose a fixed port. Stop the dev or preview server with Ctrl+C when finished.
+Choose a fixed port for a repeatable preview, or an unused port for a clean first-load check. An earlier preview on the same origin can still have a service worker and saved data. Stop the dev or preview server with Ctrl+C when finished.
 
 ```sh
 npm run build
@@ -162,7 +162,7 @@ Use the [test and verification matrix](testing.md#release-verification) to disti
 ## Keeping the docs current
 
 - For scoring, pickup, or level changes, update the gameplay reference. Update the README and the in-game guide when the player-facing rules change. [Gameplay reference](gameplay.md) · [In-game guide](../index.html)
-- For campaign schema, editor controls, or task and boss timing changes, update the editor guide, the authored campaign rules, and the applicable regression and browser checks. When changing the file or starting setup, verify the documented JSON example against the decoder and playtest validator. Check compatibility with older exports and drafts. [Level file format](level-editor.md#level-file-format) · [Campaign rules](gameplay.md#authored-campaigns) · [Editor browser checks](testing.md#level-editor-and-campaign-playtests)
+- For campaign schema, editor controls, or task, zone, pattern, and boss timing changes, update the editor guide, campaign rules, and affected checks. Verify file format changes against both JSON examples, the decoder, and the playtest validator. Check compatibility with older exports and drafts. [Level file format](level-editor.md#level-file-format) · [Loading Bay example](../examples/loading-bay.json) · [Campaign rules](gameplay.md#authored-campaigns) · [Editor browser checks](testing.md#level-editor-and-campaign-playtests)
 - For HUD, controls, rendering, or storage changes, update the architecture and the affected browser checks. [Architecture](architecture.md) · [Browser testing](testing.md#browser-testing)
 - For toolchain, build, offline, or native packaging changes, update this guide and the relevant verification steps. Refer to the manifest, lockfile, and platform files for their current settings. [Release verification](testing.md#release-verification)
 - For a publication, record the verified Site version, commit, date, and access in project history. Record native sync, compilation, and installation results when each check runs. [Project history](project-history.md)

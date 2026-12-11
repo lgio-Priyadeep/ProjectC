@@ -13,6 +13,8 @@ export function renderTimeline(
   wave: Wave,
   selection: string,
   scale: string,
+  checked: ReadonlySet<number>,
+  checkEvent: (index: number, included: boolean) => void,
   choose: (index: number) => void,
   retime: (index: number, at: number) => void,
 ): void {
@@ -35,14 +37,21 @@ export function renderTimeline(
     const row = document.createElement('div');
     row.className = 'timeline-row';
     if (selection === `spawn-${index}`) row.classList.add('timeline-picked');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.className = 'timeline-check';
+    checkbox.id = `timeline-check-${index}`;
+    checkbox.checked = checked.has(index);
+    checkbox.setAttribute('aria-label', `Include ${eventName(spawn)}, event ${index + 1}, in group`);
+    checkbox.onchange = () => checkEvent(index, checkbox.checked);
     const label = document.createElement('button');
     label.type = 'button';
     label.textContent = eventName(spawn);
     label.onclick = () => choose(index);
     const origin = document.createElement('span');
-    origin.textContent = spawn.afterTask
-      ? `After ${wave.tasks?.find(({ id }) => id === spawn.afterTask)?.name ?? 'missing task'}`
-      : 'Wave start';
+    origin.textContent = spawn.onZone
+      ? `Enter ${wave.zones?.find(({ id }) => id === spawn.onZone)?.name ?? 'missing zone'}`
+      : spawn.afterTask ? `After ${wave.tasks?.find(({ id }) => id === spawn.afterTask)?.name ?? 'missing task'}` : 'Wave start';
     label.append(origin);
 
     const track = document.createElement('div');
@@ -63,7 +72,7 @@ export function renderTimeline(
 
     function draw(at: number): void {
       const count = spawn.count ?? 1;
-      time.textContent = `${at.toFixed(1)}s${count > 1 ? ` ×${count}` : ''}`;
+      time.textContent = `${at}s${count > 1 ? ` ×${count}` : ''}`;
       marks.replaceChildren();
       for (let occurrence = 1; occurrence < count; occurrence++) {
         const next = at + occurrence * (spawn.every ?? 1);
@@ -81,7 +90,7 @@ export function renderTimeline(
     }
     slider.oninput = () => draw(slider.valueAsNumber);
     slider.onchange = () => retime(index, slider.valueAsNumber);
-    row.append(label, track);
+    row.append(checkbox, label, track);
     return row;
   });
 

@@ -1,10 +1,54 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { CUSTOM_WIDTH, newStage, newWave, validateCampaign } from '../src/game/campaign.ts';
-import { Round, type PlaytestEntry } from '../src/game/round.ts';
+import { decodeLevelFile } from '../src/game/level-file.ts';
+import { Round, type PlaytestEntry, type Point } from '../src/game/round.ts';
 import { FRESH_START } from '../src/game/playtest.ts';
+import { STARTER_CAMPAIGN } from '../src/game/starter-campaign.ts';
+import { SIMULATION_TICK } from '../src/game/timing.ts';
 
 const idle = { x: 0, y: 0 };
+
+test('the bundled campaign has a playable route through all three stages', () => {
+  const { campaign } = decodeLevelFile(JSON.stringify(STARTER_CAMPAIGN));
+  assert.equal(validateCampaign(campaign), '');
+  const round = new Round(CUSTOM_WIDTH, Math.random, campaign);
+  function move(seconds: number, input: Point, until = () => false): void {
+    for (let tick = 0; tick < Math.round(seconds / SIMULATION_TICK) && !round.ended && !until(); tick++) {
+      round.step(SIMULATION_TICK, input);
+    }
+  }
+
+  move(2, { x: 1, y: 0 }, () => round.stagesCleared === 1);
+  assert.match(round.objective, /^Rail Crossing/);
+  assert.equal(round.score, 300);
+  move(0.30, { x: -1, y: -1 });
+  move(14, idle, () => round.stagesCleared === 2);
+  assert.match(round.objective, /^Signal House.*Reach the beacon/);
+  assert.equal(round.lives, 3);
+
+  move(0.44, { x: 0, y: -1 });
+  move(1.02, { x: 1, y: 0 });
+  move(5, idle, () => round.objective.includes('Hits 1/2'));
+  assert.match(round.objective, /Hits 1\/2/);
+  move(0.27, { x: 0, y: -1 });
+  move(7, idle, () => round.switchOpen);
+  move(0.28, { x: 0, y: 1 });
+  assert.equal(round.campaignCleared, true);
+  assert.equal(round.stagesCleared, campaign.length);
+});
+
+test('losing on a campaign stage counts only cleared stages and a new run begins fresh', () => {
+  const round = new Round(CUSTOM_WIDTH, Math.random, STARTER_CAMPAIGN);
+  for (let tick = 0; tick < 120 && round.stagesCleared < 1; tick++) round.step(SIMULATION_TICK, { x: 1, y: 0 });
+  for (let tick = 0; tick < 14 / SIMULATION_TICK && !round.ended; tick++) round.step(SIMULATION_TICK, idle);
+  assert.equal(round.lives, 0);
+  assert.equal(round.campaignCleared, false);
+  assert.equal(round.stagesCleared, 1);
+  const retry = new Round(CUSTOM_WIDTH, Math.random, STARTER_CAMPAIGN);
+  assert.match(retry.objective, /^Market Gate.*Snacks 0\/3/);
+  assert.deepEqual([retry.stagesCleared, retry.lives, retry.score, retry.seconds], [0, 3, 0, 0]);
+});
 
 test('a saved playtest start applies player state and recreates the same run with the same inputs', () => {
   const stage = newStage(1);
@@ -69,6 +113,7 @@ test('boss switch opens after the scripted train exits and requires a new touch 
   assert.match(round.objective, /Hits 1\/2/);
   ticks(360);
   assert.equal(round.switchOpen, true);
+  assert.match(round.objective, /Step off the switch/);
   assert.equal(round.ended, false);
   const target = round.bossSwitch!;
   round.player.x = target.x + 80;
