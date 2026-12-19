@@ -1,0 +1,565 @@
+{
+  "format": "pantry-panic-levels",
+  "version": 4,
+  "campaign": [
+    {
+      "name": "Night Market Gate",
+      "layout": {
+        "nodes": [
+          {
+            "id": "start",
+            "kind": "start",
+            "point": {
+              "x": 0.25,
+              "y": 0.51
+            },
+            "name": "Player start"
+          }
+        ]
+      },
+      "waves": [
+        {
+          "name": "Patrol crossing",
+          "goal": "scripted",
+          "amount": 10,
+          "window": 5,
+          "objective": "delivery",
+          "tasks": [],
+          "encounter": {
+            "nodes": [
+              {
+                "id": "north-plate",
+                "kind": "object",
+                "name": "North plate",
+                "object": {
+                  "id": "north-plate",
+                  "kind": "plate",
+                  "name": "North plate",
+                  "point": {
+                    "x": 0.25,
+                    "y": 0.39
+                  },
+                  "size": {
+                    "width": 36,
+                    "height": 36
+                  }
+                }
+              },
+              {
+                "id": "south-plate",
+                "kind": "object",
+                "name": "South plate",
+                "object": {
+                  "id": "south-plate",
+                  "kind": "plate",
+                  "name": "South plate",
+                  "point": {
+                    "x": 0.25,
+                    "y": 0.63
+                  },
+                  "size": {
+                    "width": 36,
+                    "height": 36
+                  }
+                }
+              },
+              {
+                "id": "north",
+                "kind": "instance",
+                "name": "North checkpoint",
+                "template": "checkpoint",
+                "point": {
+                  "x": 0.38,
+                  "y": 0.31
+                },
+                "bindings": {
+                  "alarm": "north-plate"
+                },
+                "overrides": [
+                  {
+                    "path": [
+                      "hardware",
+                      "guard"
+                    ],
+                    "values": {
+                      "speed": 80
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "south",
+                "kind": "instance",
+                "name": "South checkpoint",
+                "template": "checkpoint",
+                "point": {
+                  "x": 0.5,
+                  "y": 0.67
+                },
+                "bindings": {
+                  "alarm": "south-plate"
+                },
+                "overrides": [
+                  {
+                    "path": [
+                      "hardware",
+                      "guard"
+                    ],
+                    "values": {
+                      "speed": 56
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "open-both",
+                "kind": "rule",
+                "name": "Open both gates",
+                "rule": {
+                  "id": "open-both",
+                  "name": "Open both gates",
+                  "when": {
+                    "op": "and",
+                    "args": [
+                      {
+                        "op": "pressed",
+                        "target": "north-plate"
+                      },
+                      {
+                        "op": "pressed",
+                        "target": "south-plate"
+                      }
+                    ]
+                  },
+                  "actions": [
+                    {
+                      "do": "open",
+                      "target": {
+                        "path": [
+                          "north",
+                          "hardware",
+                          "gate"
+                        ]
+                      },
+                      "value": true
+                    },
+                    {
+                      "do": "open",
+                      "target": {
+                        "path": [
+                          "south",
+                          "hardware",
+                          "gate"
+                        ]
+                      },
+                      "value": true
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "delivery",
+                "kind": "object",
+                "name": "Press both plates and survive one guard contact",
+                "object": {
+                  "id": "delivery",
+                  "kind": "objective",
+                  "name": "Press both plates and survive one guard contact",
+                  "attachment": {
+                    "script": "delivery-script",
+                    "bindings": {
+                      "guard": {
+                        "path": [
+                          "north",
+                          "hardware",
+                          "guard"
+                        ]
+                      },
+                      "north": "north-plate",
+                      "south": "south-plate",
+                      "duration": 6
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "setups": [],
+  "selectedSetup": null,
+  "patterns": [],
+  "scripts": [
+    {
+      "id": "patrol",
+      "name": "Patrol and chase",
+      "version": 1,
+      "inputs": {
+        "first": "waypoint",
+        "second": "waypoint",
+        "alarm": "plate"
+      },
+      "state": {
+        "outbound": true
+      },
+      "timers": [
+        "turn"
+      ],
+      "handlers": [
+        {
+          "on": {
+            "event": "start"
+          },
+          "actions": [
+            {
+              "do": "timer",
+              "name": "turn",
+              "seconds": 2
+            }
+          ]
+        },
+        {
+          "on": {
+            "event": "timer",
+            "name": "turn"
+          },
+          "actions": [
+            {
+              "do": "set",
+              "name": "outbound",
+              "value": {
+                "op": "not",
+                "value": {
+                  "op": "state",
+                  "name": "outbound"
+                }
+              }
+            },
+            {
+              "do": "timer",
+              "name": "turn",
+              "seconds": 2
+            }
+          ]
+        },
+        {
+          "on": {
+            "event": "tick"
+          },
+          "actions": [
+            {
+              "do": "if",
+              "when": {
+                "op": "pressed",
+                "target": {
+                  "input": "alarm"
+                }
+              },
+              "then": [
+                {
+                  "do": "move",
+                  "target": "player",
+                  "speed": 85
+                }
+              ],
+              "else": [
+                {
+                  "do": "if",
+                  "when": {
+                    "op": "state",
+                    "name": "outbound"
+                  },
+                  "then": [
+                    {
+                      "do": "move",
+                      "target": {
+                        "input": "first"
+                      },
+                      "speed": 55
+                    }
+                  ],
+                  "else": [
+                    {
+                      "do": "move",
+                      "target": {
+                        "input": "second"
+                      },
+                      "speed": 55
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "on": {
+            "event": "contact"
+          },
+          "actions": [
+            {
+              "do": "damage"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "delivery-script",
+      "name": "Timed delivery",
+      "version": 1,
+      "inputs": {
+        "guard": "actor",
+        "north": "plate",
+        "south": "plate",
+        "duration": "number"
+      },
+      "state": {
+        "contact": false
+      },
+      "timers": [
+        "wait"
+      ],
+      "handlers": [
+        {
+          "on": {
+            "event": "start"
+          },
+          "actions": [
+            {
+              "do": "timer",
+              "name": "wait",
+              "seconds": {
+                "op": "number",
+                "name": "duration"
+              }
+            }
+          ]
+        },
+        {
+          "on": {
+            "event": "contact",
+            "target": {
+              "input": "guard"
+            }
+          },
+          "actions": [
+            {
+              "do": "set",
+              "name": "contact",
+              "value": true
+            }
+          ]
+        },
+        {
+          "on": {
+            "event": "tick"
+          },
+          "when": {
+            "op": "and",
+            "args": [
+              {
+                "op": "pressed",
+                "target": {
+                  "input": "north"
+                }
+              },
+              {
+                "op": "pressed",
+                "target": {
+                  "input": "south"
+                }
+              },
+              {
+                "op": "state",
+                "name": "contact"
+              },
+              {
+                "op": "timer",
+                "name": "wait"
+              }
+            ]
+          },
+          "actions": [
+            {
+              "do": "complete",
+              "target": "$self"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "templates": [
+    {
+      "id": "guard-station",
+      "name": "Guard station",
+      "inputs": {
+        "alarm": "plate"
+      },
+      "nodes": [
+        {
+          "id": "station",
+          "kind": "folder",
+          "name": "Station hardware"
+        },
+        {
+          "id": "guard",
+          "kind": "object",
+          "name": "Market guard",
+          "object": {
+            "id": "guard",
+            "kind": "actor",
+            "name": "Market guard",
+            "point": {
+              "x": 0.03,
+              "y": 0.02
+            },
+            "speed": 95,
+            "attachment": {
+              "script": "patrol",
+              "bindings": {
+                "first": {
+                  "path": [
+                    "first"
+                  ]
+                },
+                "second": {
+                  "path": [
+                    "second"
+                  ]
+                },
+                "alarm": {
+                  "input": "alarm"
+                }
+              }
+            }
+          },
+          "parent": "station"
+        },
+        {
+          "id": "first",
+          "kind": "object",
+          "name": "Walk here",
+          "object": {
+            "id": "first",
+            "kind": "waypoint",
+            "name": "Walk here",
+            "point": {
+              "x": 0,
+              "y": 0.1
+            }
+          },
+          "parent": "station"
+        },
+        {
+          "id": "second",
+          "kind": "object",
+          "name": "Then here",
+          "object": {
+            "id": "second",
+            "kind": "waypoint",
+            "name": "Then here",
+            "point": {
+              "x": 0.12,
+              "y": 0.1
+            }
+          },
+          "parent": "station"
+        },
+        {
+          "id": "gate",
+          "kind": "object",
+          "name": "Market gate",
+          "object": {
+            "id": "gate",
+            "kind": "door",
+            "name": "Market gate",
+            "point": {
+              "x": 0.2,
+              "y": 0
+            },
+            "size": {
+              "width": 64,
+              "height": 24
+            },
+            "active": true
+          },
+          "parent": "station"
+        },
+        {
+          "id": "hazard",
+          "kind": "object",
+          "name": "Hot tray",
+          "object": {
+            "id": "hazard",
+            "kind": "hazard",
+            "name": "Hot tray",
+            "point": {
+              "x": 0.32,
+              "y": 0.09
+            },
+            "size": {
+              "width": 38,
+              "height": 38
+            },
+            "active": false
+          },
+          "parent": "station"
+        },
+        {
+          "id": "hot",
+          "kind": "rule",
+          "name": "Alarm enables hot tray",
+          "rule": {
+            "id": "hot",
+            "name": "Alarm enables hot tray",
+            "when": {
+              "op": "pressed",
+              "target": {
+                "input": "alarm"
+              }
+            },
+            "actions": [
+              {
+                "do": "enable",
+                "target": {
+                  "path": [
+                    "hazard"
+                  ]
+                },
+                "value": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "checkpoint",
+      "name": "Checkpoint",
+      "inputs": {
+        "alarm": "plate"
+      },
+      "nodes": [
+        {
+          "id": "hardware",
+          "kind": "instance",
+          "name": "Station hardware",
+          "template": "guard-station",
+          "point": {
+            "x": 0,
+            "y": 0
+          },
+          "bindings": {
+            "alarm": {
+              "input": "alarm"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

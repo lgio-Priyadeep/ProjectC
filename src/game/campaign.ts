@@ -1,6 +1,9 @@
 import type { TokenKind } from './round.ts';
-import { createWallLayout, playerRadiusAtLevel, TARGET_RADIUS, type Point } from './arena-geometry.ts';
-import { PICKUP_READY_AGE, SIMULATION_TICK } from './timing.ts';
+import { createWallLayout, playerRadiusAtLevel, TARGET_RADIUS, type Point, type Wall, type ZoneShape } from './arena-geometry.ts';
+import type { DecorLayer } from './decor.ts';
+import type { Gameplay } from './gameplay.ts';
+import type { SceneDocument } from './scene-document.ts';
+import { hasReachedTime, PICKUP_READY_TICK_AGE, SIMULATION_TICK } from './timing.ts';
 
 export { CUSTOM_WIDTH, WALL_SIZE, TARGET_RADIUS } from './arena-geometry.ts';
 
@@ -11,12 +14,25 @@ export const POWER_NAMES = { haste: 'Speed boost', slow: 'Slow trains', guard: '
 export const POWER_COLORS = { haste: '#ffbf58', slow: '#bf9aff', guard: '#83edff', heal: '#ff789e' } as const;
 export type PowerKind = keyof typeof POWER_NAMES;
 
+export const POWER_MIN_DURATION: Readonly<Record<PowerKind, number>> = { haste: 0.5, slow: 0.5, guard: 0.5, heal: 0 };
+export const POWER_MIN_STRENGTH: Readonly<Record<PowerKind, number>> = { haste: 10, slow: 10, guard: 0, heal: 0 };
+
 export interface PowerUp {
   label: string;
   effect: PowerKind;
   duration: number;
   strength: number;
   color?: string;
+}
+
+export function withPowerEffect(power: PowerUp, effect: PowerKind): PowerUp {
+  return {
+    ...power,
+    effect,
+    label: power.label === POWER_NAMES[power.effect] ? POWER_NAMES[effect] : power.label,
+    duration: power.duration < POWER_MIN_DURATION[effect] ? 5 : power.duration,
+    strength: power.strength < POWER_MIN_STRENGTH[effect] ? 50 : power.strength,
+  };
 }
 
 export const TASK_NAMES = { reach: 'Reach a beacon', collect: 'Collect snacks', survive: 'Survive', dodge: 'Dodge trains', hold: 'Hold a zone' } as const;
@@ -32,12 +48,11 @@ export interface MiniTask {
   zoneId?: string;
 }
 
-export interface EncounterZone {
+export type EncounterZone = ZoneShape & {
   id: string;
   name: string;
   point: Point;
-  radius: number;
-}
+};
 
 export type Spawn = { at: number; point: Point; count?: number; every?: number; afterTask?: string; onZone?: string } & (
   | { kind: TokenKind; lifetime?: number }
@@ -47,7 +62,7 @@ export type Spawn = { at: number; point: Point; count?: number; every?: number; 
 
 export interface Wave {
   name: string;
-  goal: 'survive' | 'collect' | 'boss';
+  goal: 'survive' | 'collect' | 'boss' | 'scripted';
   amount: number;
   window: number;
   target: Point | null;
@@ -57,12 +72,17 @@ export interface Wave {
   bossDelay?: number;
   bossRest?: number;
   tasksOnce?: boolean;
+  objective?: string;
+  scene?: SceneDocument;
+  gameplay?: Gameplay;
 }
 
 export interface Stage {
   name: string;
   start: Point;
-  walls: Point[];
+  walls: Wall[];
+  decor?: DecorLayer[];
+  scene?: SceneDocument;
   waves: Wave[];
 }
 
@@ -103,13 +123,13 @@ export function validateCampaign(campaign: Campaign, startLevel = 1): string {
       let dodgesNeeded = 0;
       for (const [i, task] of tasks.entries()) {
         if (task.kind === 'reach' && !task.point) return `${label} · ${task.name} needs a beacon on the map.`;
-        if (task.kind === 'reach' && task.point && !layout.hasContactSpace(task.point, touchRadius)) {
+        if (task.kind === 'reach' && task.point && !layout.hasContactSpace(task.point, { radius: touchRadius }, true)) {
           return `${label} · ${task.name}: No room to reach the beacon. Move it clear of walls and arena edges.`;
         }
         if (task.kind === 'hold') {
           const zone = task.zoneId ? zones.get(task.zoneId) : undefined;
           if (!zone) return `${label} · ${task.name} needs a zone on the map.`;
-          if (!checkedZones.has(zone.id) && !layout.hasContactSpace(zone.point, zone.radius, true)) {
+          if (!checkedZones.has(zone.id) && !layout.hasContactSpace(zone.point, zone)) {
             return `${label} · ${task.name}: No room to enter zone “${zone.name}”. Move or enlarge the zone.`;
           }
           checkedZones.add(zone.id);
@@ -146,13 +166,13 @@ export function validateCampaign(campaign: Campaign, startLevel = 1): string {
         }
       }
       if (wave.goal === 'boss' && !wave.target) return `${label} needs a boss switch on the map.`;
-      if (wave.goal === 'boss' && wave.target && !layout.hasContactSpace(wave.target, touchRadius)) {
+      if (wave.goal === 'boss' && wave.target && !layout.hasContactSpace(wave.target, { radius: touchRadius }, true)) {
         return `${label} · No room to reach the boss switch. Move it clear of walls and arena edges.`;
       }
       for (const { onZone } of wave.spawns) {
         if (!onZone || checkedZones.has(onZone)) continue;
         const zone = zones.get(onZone)!;
-        if (!layout.hasContactSpace(zone.point, zone.radius, true)) {
+        if (!layout.hasContactSpace(zone.point, zone)) {
           return `${label} · No room to enter trigger zone “${zone.name}”. Move or enlarge the zone.`;
         }
         checkedZones.add(onZone);
@@ -171,7 +191,7 @@ function isSnack({ kind }: Spawn): boolean {
 }
 
 function canCollect(spawn: Spawn): boolean {
-  return spawn.kind !== 'train' && (!spawn.lifetime || spawn.lifetime > PICKUP_READY_AGE);
+  return spawn.kind !== 'train' && (!spawn.lifetime || !hasReachedTime(PICKUP_READY_TICK_AGE, spawn.lifetime));
 }
 
 function countTaskSpawns(available: Spawn[], tasks: MiniTask[], index: number, snacks: boolean): number {
@@ -189,7 +209,7 @@ function countTaskSpawns(available: Spawn[], tasks: MiniTask[], index: number, s
     const cutoff = deadline ? latest + deadline + SIMULATION_TICK : Infinity;
     for (let repeat = 0; repeat < (spawn.count ?? 1); repeat++) {
       const at = spawn.at + repeat * (spawn.every ?? 1);
-      const ready = spawn.kind === 'train' ? spawn.warning : PICKUP_READY_AGE;
+      const ready = spawn.kind === 'train' ? spawn.warning : PICKUP_READY_TICK_AGE;
       if (at + Math.max(0, ready - SIMULATION_TICK) > cutoff + 1e-9) break;
       if (spawn.kind === 'train' || !spawn.lifetime || at + spawn.lifetime + SIMULATION_TICK >= earliest) possible++;
     }

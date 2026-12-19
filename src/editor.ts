@@ -1,34 +1,29 @@
-import { CUSTOM_WIDTH, MAX_ZONE_RADIUS, MIN_ZONE_RADIUS, newStage, newWave, POWER_COLORS, POWER_NAMES, TASK_NAMES, validateCampaign,
-  type Campaign, type EncounterZone, type MiniTask, type PowerKind, type Spawn, type TaskGoal, type TrainDirection, type Wave } from './game/campaign.ts';
-import { FIELD_HEIGHT, projectArenaPoint } from './game/arena-geometry.ts';
-import type { PlaytestEntry, Point } from './game/round.ts';
+import { Capacitor, registerPlugin } from '@capacitor/core';
+import { CUSTOM_WIDTH, MAX_ZONE_RADIUS, MIN_ZONE_RADIUS, newStage, newWave, POWER_COLORS, POWER_NAMES, TASK_NAMES, withPowerEffect,
+  type Campaign, type EncounterZone, type MiniTask, type PowerKind, type Spawn, type Stage, type TaskGoal, type TrainDirection, type Wave } from './game/campaign.ts';
+import { FIELD_HEIGHT, MAX_WALL_SIZE, PADDING, placementBounds, projectArenaPoint, unprojectArenaPoint, wallSize, withinBounds, zoneSize } from './game/arena-geometry.ts';
+import { MAX_DECOR_LAYERS, newDecorLayer, paintDecor, TILE_NAMES, type Tile } from './game/decor.ts';
+import { mapDelta, mapObjectBounds, mountMap, movementItems, moveTo, tools, translateObject, type EditorTool, type MapObject } from './editor-map.ts';
+import type { Point } from './game/round.ts';
 import { decodeLevelFile, encodeLevelFile, newLevelFile, type LevelFile } from './game/level-file.ts';
 import { capturePattern, instantiatePattern, shiftedDelays } from './game/encounter-pattern.ts';
+import type { PlaytestSummary } from './game/playtest-debug.ts';
 import { FRUIT_PER_LEVEL, FRUIT_POINT_SCALE, FRESH_START, MAX_PICKUP_SPEED_PENALTY, MAX_PLAYTEST_LEVEL, MAX_PLAYTEST_SCORE, SCORE_POINT_SCALE,
   type PlaytestRun } from './game/playtest.ts';
 import { DraftHistory } from './editor-history.ts';
 import { eventName, renderTimeline } from './editor-timeline.ts';
+import { freshID, makeDocument, makeObject, mountSceneEditor, type SceneSelection, type Scope } from './editor-scene.ts';
+import { compileCampaign, effectiveOverride, ensureOwnedIds, expandScene, nodePosition, ownedId, removeSceneRow, sceneKey, sceneRows,
+  type MarkedPoint, type SceneInstance } from './game/scene-document.ts';
 import './editor.css';
 
-const STORAGE_KEY = 'pantry-panic.level-file.v1';
-const LEGACY_STORAGE_KEY = 'pantry-panic.campaign.v1';
+const STORAGE_KEY = 'pantry-panic.level-file.v4';
+const LEGACY_STORAGE_KEYS = ['pantry-panic.level-file.v3', 'pantry-panic.level-file.v1', 'pantry-panic.campaign.v1'];
 const FRESH_SETUP_NAME = 'Fresh start';
-const PLAYTEST_LOG_LIMIT = 500;
-const tools = {
-  start: 'Player start', wall: 'Wall', bao: 'Bao', berry: 'Berry', citrus: 'Citrus',
-  shield: 'Shield', rotten: 'Rotten fruit', deadly: 'Deadly fruit', train: 'Train', powerup: 'Power-up', target: 'Boss switch',
-  beacon: 'Task beacon', zone: 'Zone',
-} as const;
-type Tool = keyof typeof tools;
-type EditorTool = Tool | 'select' | 'move';
-type MapObject = { id: string; kind: Tool; point: Point; spawn?: Spawn; task?: MiniTask; zone?: EncounterZone };
-const symbols: Record<Tool, string> = {
-  start: 'P', wall: '×', bao: 'B', berry: 'Y', citrus: 'C',
-  shield: '+', rotten: 'R', deadly: '!', train: '→', powerup: '✦', target: '◎', beacon: '◇', zone: '○',
-};
-const arrows: Record<TrainDirection, string> = { right: '→', left: '←', down: '↓', up: '↑' };
-const inset = projectArenaPoint({ x: 0, y: 0 });
-const bounds = { x: inset.x / CUSTOM_WIDTH, y: inset.y / FIELD_HEIGHT };
+const LEVEL_FILENAME = 'pantry-panic-levels.json';
+const levelExport = registerPlugin<{
+  save(options: { name: string; json: string }): Promise<{ saved: boolean }>;
+}>('LevelExport');
 const control = <T extends HTMLElement = HTMLButtonElement>(id: string) => document.getElementById(`editor-${id}`) as T;
 const select = (id: string) => control<HTMLSelectElement>(id);
 const input = (id: string) => control<HTMLInputElement>(id);
@@ -39,39 +34,54 @@ function options(selectBox: HTMLSelectElement, entries: [string, string][], valu
   selectBox.value = value;
 }
 
-function readDraft(): LevelFile {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
-    if (saved !== null) return decodeLevelFile(saved);
-  } catch { /* Use a fresh draft if storage is unavailable or unreadable. */ }
-  return newLevelFile();
+function readDraft(): { file: LevelFile; recovered: boolean } {
+  let recovered = false;
+  for (const key of [STORAGE_KEY, ...LEGACY_STORAGE_KEYS]) {
+    try {
+      const value = localStorage.getItem(key);
+      if (value !== null) return { file: decodeLevelFile(value), recovered };
+    } catch { recovered = true; }
+  }
+  return { file: newLevelFile(), recovered };
 }
 
-export function mountEditor(playtest: (run: PlaytestRun) => void) {
+function initializeDraftIDs(draft: LevelFile): void {
+  for (const stage of draft.campaign) for (const wave of stage.waves) ensureOwnedIds(stage, wave);
+}
+
+export function mountEditor(playtest: (run: PlaytestRun, close: () => void) => boolean) {
   const dialog = document.getElementById('level-editor') as HTMLDialogElement;
-  const map = control('map');
-  const markers = control('markers');
+  const decorContext = control<HTMLCanvasElement>('decor-canvas').getContext('2d')!;
   const palette = dialog.querySelector('.editor-palette')!;
-  let draft = readDraft();
+  const initial = readDraft();
+  let draft = initial.file;
+  initializeDraftIDs(draft);
+  let recovered = initial.recovered;
   const history = new DraftHistory<{
-    stageIndex: number; waveIndex: number; taskIndex: number; selected: string; group: number[]; patternId: string;
+    stageIndex: number; waveIndex: number; taskIndex: number; selected: string; group: string[]; patternId: string;
+    mapGroup: string[]; decorIndex: number; scene: SceneSelection;
   }>();
   const fileInput = input('level-file');
   let importRequest = 0;
+  let pendingImport: number | undefined;
+  let fileStatusRevision = 0;
+  let showingCopyFeedback = false;
   let ready = false;
   let stageIndex = 0;
   let waveIndex = 0;
   let taskIndex = 0;
   let tool: EditorTool = 'select';
   let selected = 'start';
-  let checkedEvents = new Set<number>();
+  let mapGroup = new Set([selected]);
+  let decorIndex = 0;
+  let mapMessage = '';
+  let checkedEvents = new Set<string>();
   let patternId = '';
   const patternMapping = new Map<string, string>();
   const patternZoneMapping = new Map<string, string>();
   const clearPatternMappings = () => { patternMapping.clear(); patternZoneMapping.clear(); };
-  let cursor = { ...draft.campaign[0].start };
   let saveFailed = false;
-  let playtestLog: { scope: PlaytestRun['scope']; setupName: string; entries: PlaytestEntry[]; total: number } | undefined;
+  let playtestLog: PlaytestSummary | undefined;
   const stage = () => draft.campaign[stageIndex];
   const wave = () => stage().waves[waveIndex];
   const zones = () => wave().zones ?? [];
@@ -81,6 +91,82 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
   const setup = () => draft.setups.find(({ id }) => id === draft.selectedSetup);
   const currentPattern = () => draft.patterns.find(({ id }) => id === patternId);
 
+  const layers = () => stage().decor ?? [];
+  const mapItems = () => objects().filter(({ id }) => mapGroup.has(id));
+  const canCopy = (item: MapObject) => !item.linked && Boolean(item.wall || item.zone || item.spawn);
+  const layoutRows = (scope: Scope) => sceneRows(stage(), scope === 'wave' ? wave() : undefined);
+  let mapCache: { stage: Stage; wave: Wave; items: MapObject[] } | undefined;
+  const arena = mountMap({
+    tool: () => tool,
+    selection: () => mapGroup,
+    primary: () => selected,
+    objects,
+    select(ids, extend, toggle) {
+      if (!extend) mapGroup.clear();
+      for (const id of ids) {
+        if (!toggle || !extend || !mapGroup.delete(id)) mapGroup.add(id);
+      }
+      selected = ids.find((id) => mapGroup.has(id)) ?? mapGroup.values().next().value ?? 'start';
+      focusSceneObject(selected);
+      syncTaskSelection();
+      mapMessage = '';
+      render();
+    },
+    move(items, anchor, delta) {
+      change(() => {
+        if (!mapGroup.has(anchor)) chooseObject(anchor);
+        moveMapObjects(items, delta);
+      });
+    },
+    place,
+    readPaint() {
+      const layer = layers()[decorIndex];
+      if (layer?.visible) return { rows: [...layer.rows], tile: tool === 'erase' ? '.' : select('decor-tile').value as Tile };
+    },
+    previewPaint(rows) {
+      const decor = layers();
+      paintDecor(decorContext, rows ? decor.map((layer, i) => i === decorIndex ? { ...layer, rows } : layer) : decor);
+    },
+    commitPaint(rows) {
+      change(() => { layers()[decorIndex].rows = rows; });
+    },
+  });
+  const sceneEditor = mountSceneEditor({
+    stage, wave, file: () => draft, edit: (action) => change(action, true),
+    mapSelection: (scope) => [...new Set(mapItems().flatMap((item) => {
+      const id = item.linked?.instance?.id ?? item.sceneId;
+      return item.scope === scope && id ? [id] : [];
+    }))],
+    pick(scope, ids, linked) {
+      const found = objects().filter((item) => item.scope === scope && (linked
+        ? Boolean(item.linked && ids.includes(sceneKey(item.linked.path)))
+        : Boolean(item.sceneId && ids.includes(item.sceneId) || item.linked?.instance && ids.includes(item.linked.instance.id))));
+      mapGroup = new Set(found.map(({ id }) => id));
+      selected = found[0]?.id ?? 'start';
+      syncTaskSelection();
+      render();
+    },
+    remove: (scope, node) => change(() => removeSceneNode(scope, node.id), true),
+    validateDraft: (file) => { decodeLevelFile(JSON.stringify(file)); },
+  });
+
+  function focusSceneObject(id: string): void {
+    const item = objects().find((entry) => entry.id === id);
+    if (item?.scope && item.sceneId) sceneEditor.focus(item.scope, item.sceneId);
+  }
+
+  function chooseObject(id: string): void {
+    selected = id;
+    mapGroup = new Set([id]);
+    mapMessage = '';
+    syncTaskSelection();
+    focusSceneObject(id);
+  }
+
+  function syncTaskSelection(): void {
+    if (selected.startsWith('task-')) taskIndex = tasks().findIndex(({ id }) => `task-${id}` === selected);
+  }
+
   input('setup-level').max = String(MAX_PLAYTEST_LEVEL);
   input('setup-progress').max = String(FRUIT_PER_LEVEL - 1 / FRUIT_POINT_SCALE);
   input('setup-score').max = String(MAX_PLAYTEST_SCORE / SCORE_POINT_SCALE);
@@ -89,122 +175,221 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
   input('zone-radius').max = String(MAX_ZONE_RADIUS);
 
   function objects(): MapObject[] {
+    const layout = stage();
     const active = wave();
-    return [
-      { id: 'start', kind: 'start', point: stage().start },
-      ...stage().walls.map((point, i) => ({ id: `wall-${i}`, kind: 'wall' as const, point })),
-      ...(active.goal === 'boss' && active.target ? [{ id: 'target', kind: 'target' as const, point: active.target }] : []),
+    if (mapCache?.stage === layout && mapCache.wave === active) return mapCache.items;
+    const base: MapObject[] = [
+      { id: 'start', scope: 'stage', sceneId: 'start', kind: 'start', point: layout.start },
+      ...layout.walls.map((wall, i): MapObject => ({ id: `wall-${i}`, scope: 'stage', sceneId: ownedId(wall, 'wall', i), kind: 'wall', point: wall, wall })),
+      ...(active.goal === 'boss' && active.target ? [{ id: 'target', sceneId: 'target', scope: 'wave' as const, kind: 'target' as const, point: active.target }] : []),
       ...tasks().flatMap((entry) => entry.kind === 'reach' && entry.point
-        ? [{ id: `task-${entry.id}`, kind: 'beacon' as const, point: entry.point, task: entry }] : []),
-      ...zones().map((zone) => ({ id: `zone-${zone.id}`, kind: 'zone' as const, point: zone.point, zone })),
-      ...active.spawns.map((spawn, i) => ({ id: `spawn-${i}`, kind: spawn.kind, point: spawn.point, spawn })),
+        ? [{ id: `task-${entry.id}`, sceneId: `beacon:${entry.id}`, scope: 'wave' as const, kind: 'beacon' as const, point: entry.point, task: entry }] : []),
+      ...zones().map((zone): MapObject => ({ id: `zone-${zone.id}`, sceneId: `zone:${zone.id}`, scope: 'wave', kind: 'zone', point: zone.point, zone })),
+      ...active.spawns.map((spawn, i): MapObject => ({ id: `spawn-${i}`, sceneId: ownedId(spawn.point, 'spawn', i), scope: 'wave', kind: spawn.kind, point: spawn.point, spawn })),
     ];
+    for (const scope of ['stage', 'wave'] as const) {
+      if (!(scope === 'stage' ? layout : active).scene) continue;
+      for (const entry of expandScene(layoutRows(scope), draft).leaves) {
+        const point = nodePosition(entry.node);
+        if (!point) continue;
+        const sceneId = sceneKey(entry.path);
+        const id = entry.instance ? `linked-${scope}-${sceneId}` : `object-${sceneId}`;
+        const common = { id, sceneId, scope, point, linked: entry.instance ? entry : undefined };
+        const { node } = entry;
+        if (node.kind === 'object' && node.object.kind !== 'objective' && node.object.kind !== 'controller') {
+          base.push({ ...common, kind: node.object.kind, object: node.object });
+        } else if (entry.instance) {
+          if (node.kind === 'wall') base.push({ ...common, kind: 'wall', wall: node.wall });
+          if (node.kind === 'zone') base.push({ ...common, kind: 'zone', zone: node.zone });
+          if (node.kind === 'spawn') base.push({ ...common, kind: node.spawn.kind, spawn: node.spawn });
+        }
+      }
+    }
+    mapCache = { stage: layout, wave: active, items: base };
+    return base;
+  }
+
+  function timelineObjects(): (MapObject & { spawn: Spawn; sceneId: string })[] {
+    const available = objects().filter((item): item is MapObject & { spawn: Spawn; sceneId: string } => Boolean(item.spawn && item.sceneId));
+    if (!wave().scene) return available;
+    const byId = new Map(available.map((item) => [item.sceneId, item]));
+    return expandScene(layoutRows('wave'), draft).leaves.flatMap(({ path, node }) => {
+      const item = node.kind === 'spawn' ? byId.get(sceneKey(path)) : undefined;
+      return item ? [item] : [];
+    });
+  }
+
+  const availableZones = () => objects().flatMap((item) => item.scope === 'wave' && item.zone ? [item.zone] : []);
+
+  function retime(item: MapObject & { spawn: Spawn }, at: number): void {
+    const linked = item.linked;
+    if (!linked?.instance) { item.spawn.at = at; return; }
+    const instance = wave().scene?.nodes.find((node): node is SceneInstance => node.kind === 'instance' && node.id === linked.instance?.id);
+    if (!instance) throw new Error('The linked instance could not be found.');
+    const path = linked.path.slice(1);
+    const entry = effectiveOverride(instance.overrides ??= [], path);
+    if (entry) entry.values.at = at;
+    else instance.overrides.push({ path, values: { at } });
+  }
+
+  function moveMapObjects(items: MapObject[], delta: Point): void {
+    const roots = new Map<SceneInstance, Scope>();
+    for (const item of items) if (item.linked?.instance) roots.set(item.linked.instance, item.scope!);
+    for (const [instance, scope] of roots) {
+      const owner = scope === 'stage' ? stage() : wave();
+      const node = owner.scene?.nodes.find((node): node is SceneInstance => node.kind === 'instance' && node.id === instance.id);
+      if (!node) continue;
+      const from = projectArenaPoint(node.point);
+      const to = { x: from.x + delta.x, y: from.y + delta.y };
+      const expanded = expandScene([node], draft).leaves;
+      if (!withinBounds(to, placementBounds()) || expanded.some(({ node: leaf }) => {
+        const point = nodePosition(leaf);
+        if (!point) return false;
+        const at = projectArenaPoint(point);
+        const footprint = leaf.kind === 'wall' ? leaf.wall
+          : leaf.kind === 'object' && leaf.object.kind === 'door' ? { ...point, size: leaf.object.size } : undefined;
+        return !withinBounds({ x: at.x + delta.x, y: at.y + delta.y }, placementBounds(footprint));
+      })) throw new Error('The linked layout would extend past the arena boundary.');
+      Object.assign(node.point, unprojectArenaPoint(to));
+    }
+    for (const item of items) if (!item.linked) Object.assign(item.point, translateObject(item, delta));
+  }
+
+  function removeSceneNode(scope: Scope, id: string): void {
+    const node = removeSceneRow(stage(), scope === 'wave' ? wave() : undefined, id);
+    if (!node) return;
+    if (node.kind === 'spawn') checkedEvents.delete(node.id);
+    mapCache = undefined;
+    chooseObject('start');
+    sceneEditor.focus(scope, node.parent ?? (scope === 'stage' ? 'start' : ''));
+  }
+
+  function normalizeDraft(): void {
+    function ids(points: MarkedPoint[]): void {
+      const keys = new Set<string>();
+      for (const point of points) {
+        if (!point.nodeId || keys.has(point.nodeId)) point.nodeId = freshID();
+        keys.add(point.nodeId);
+      }
+    }
+    for (const stage of draft.campaign) {
+      ids(stage.walls);
+      for (const wave of stage.waves) ids(wave.spawns.map(({ point }) => point));
+      function preserveOrder(wave?: Wave): void {
+        const doc = (wave ?? stage).scene;
+        if (!doc) return;
+        const current = new Set(sceneRows(stage, wave, true).map(({ id }) => id));
+        const order = new Set((doc.order ?? []).filter((id) => current.has(id)));
+        for (const id of current) order.add(id);
+        doc.order = [...order];
+      }
+      preserveOrder();
+      for (const wave of stage.waves) preserveOrder(wave);
+    }
   }
 
   const snapshot = () => ({
     value: JSON.stringify(draft),
-    selection: { stageIndex, waveIndex, taskIndex, selected, group: [...checkedEvents], patternId },
+    selection: { stageIndex, waveIndex, taskIndex, selected, group: [...checkedEvents], patternId,
+      mapGroup: [...mapGroup], decorIndex, scene: sceneEditor.selection() },
   });
 
-  function save(value: string): void {
+  function save(): void {
+    clearCopyFeedback();
     try {
-      localStorage.setItem(STORAGE_KEY, value);
+      localStorage.setItem(STORAGE_KEY, encodeLevelFile(draft));
       saveFailed = false;
+      recovered = false;
     } catch { saveFailed = true; }
   }
 
-  function change(action: () => void): void {
+  function change(action: () => void, check = false): void {
+    arena.cancel();
     const before = snapshot();
-    action();
+    mapCache = undefined;
+    try {
+      action();
+      normalizeDraft();
+      if (check) decodeLevelFile(JSON.stringify(draft));
+    } catch (error) {
+      const status = (error as Error).message;
+      draft = JSON.parse(before.value) as LevelFile;
+      ({ stageIndex, waveIndex, taskIndex, selected, patternId, decorIndex } = before.selection);
+      mapGroup = new Set(before.selection.mapGroup);
+      checkedEvents = new Set(before.selection.group);
+      sceneEditor.restore(before.selection.scene, true);
+      mapCache = undefined;
+      mapMessage = status;
+      render();
+      if (check) throw error;
+      return;
+    }
+    mapCache = undefined;
     const value = JSON.stringify(draft);
-    if (history.record(before, value)) save(value);
+    if (history.record(before, value)) save();
     render();
   }
 
   function restore(direction: 'undo' | 'redo'): void {
+    arena.cancel();
     const revision = history[direction](snapshot());
     if (!revision) return;
     draft = JSON.parse(revision.value) as LevelFile;
-    ({ stageIndex, waveIndex, taskIndex, selected, patternId } = revision.selection);
+    mapCache = undefined;
+    ({ stageIndex, waveIndex, taskIndex, selected, patternId, decorIndex } = revision.selection);
+    mapGroup = new Set(revision.selection.mapGroup);
+    mapMessage = '';
     checkedEvents = new Set(revision.selection.group);
+    sceneEditor.restore(revision.selection.scene);
     clearPatternMappings();
     showPatternStatus('');
     tool = 'select';
-    cursor = { ...stage().start };
-    save(revision.value);
+    arena.cursor(stage().start);
+    save();
     showFileStatus('');
     render();
   }
 
-  function showFileStatus(message: string): void {
+  function clearCopyFeedback(): void {
+    if (showingCopyFeedback) showFileStatus('');
+    else fileStatusRevision++;
+  }
+
+  function showFileStatus(message: string, copyFeedback = false): void {
+    fileStatusRevision++;
+    showingCopyFeedback = copyFeedback;
     const status = control('file-status');
     status.textContent = message;
     status.hidden = !message;
-    control('export-text').hidden = true;
-  }
-
-  function screenPoint(point: Point): Point {
-    const center = projectArenaPoint(point);
-    return { x: center.x / CUSTOM_WIDTH, y: center.y / FIELD_HEIGHT };
-  }
-
-  function drawMap(items: MapObject[]): void {
-    const features = items.map((item) => {
-      const marker = document.createElement('button');
-      const point = screenPoint(item.point);
-      marker.type = 'button';
-      marker.className = 'editor-marker';
-      marker.dataset.kind = item.kind;
-      marker.dataset.id = item.id;
-      marker.setAttribute('aria-label', item.zone?.name ?? item.task?.name ?? (item.spawn ? eventName(item.spawn) : tools[item.kind]));
-      marker.setAttribute('aria-pressed', String(item.id === selected));
-      marker.style.left = `${point.x * 100}%`;
-      marker.style.top = `${point.y * 100}%`;
-      if (item.spawn?.kind === 'powerup') {
-        marker.style.setProperty('--marker-color', item.spawn.power.color ?? POWER_COLORS[item.spawn.power.effect]);
-      }
-      marker.textContent = item.spawn?.kind === 'train' ? arrows[item.spawn.direction] : symbols[item.kind];
-      marker.title = item.zone?.name ?? item.task?.name ?? (item.spawn ? `${eventName(item.spawn)} at ${item.spawn.at}s` : tools[item.kind]);
-      if (item.zone) {
-        const ring = document.createElement('span');
-        ring.className = 'editor-zone-ring';
-        ring.classList.toggle('selected-zone', item.id === selected);
-        ring.style.left = marker.style.left;
-        ring.style.top = marker.style.top;
-        ring.style.width = `${item.zone.radius * 200 / CUSTOM_WIDTH}%`;
-        ring.style.height = `${item.zone.radius * 200 / FIELD_HEIGHT}%`;
-        return [ring, marker];
-      }
-      if (item.spawn?.kind !== 'train') return marker;
-      const lane = document.createElement('span');
-      const horizontal = item.spawn.direction === 'right' || item.spawn.direction === 'left';
-      lane.className = `editor-lane ${horizontal ? 'editor-lane-row' : 'editor-lane-column'}`;
-      lane.style[horizontal ? 'top' : 'left'] = `${(horizontal ? point.y : point.x) * 100}%`;
-      lane.classList.toggle('selected-lane', item.id === selected);
-      return [lane, marker];
-    });
-    markers.replaceChildren(...features.flat());
-    const point = screenPoint(cursor);
-    map.style.setProperty('--cursor-x', `${point.x * 100}%`);
-    map.style.setProperty('--cursor-y', `${point.y * 100}%`);
-    map.dataset.tool = tool;
+    const text = control<HTMLTextAreaElement>('export-text');
+    text.hidden = true;
+    text.value = '';
   }
 
   function render(): void {
     const active = wave();
     const items = objects();
+    const ids = new Set(items.map(({ id }) => id));
+    mapGroup = new Set([...mapGroup].filter((id) => ids.has(id)));
+    if (mapGroup.size && !mapGroup.has(selected)) selected = mapGroup.values().next().value!;
     const item = items.find(({ id }) => id === selected) ?? items[0];
     selected = item.id;
+    const group = items.filter(({ id }) => mapGroup.has(id));
+    const canEdit = group.length === 1 && !item.linked;
+    control('object-position').hidden = !canEdit;
     input('position-x').value = String(Number((item.point.x * 100).toFixed(1)));
     input('position-y').value = String(Number((item.point.y * 100).toFixed(1)));
     options(select('stage'), draft.campaign.map((entry, i) => [String(i), `${i + 1}. ${entry.name}`]), String(stageIndex));
     options(select('wave'), stage().waves.map((entry, i) => [String(i), `${i + 1}. ${entry.name}`]), String(waveIndex));
-    options(select('object'), items.map((entry) => [entry.id, entry.spawn ? `${eventName(entry.spawn)} · ${entry.spawn.at}s`
-      : entry.zone?.name ?? entry.task?.name ?? tools[entry.kind]]), selected);
+    const objectOptions: [string, string][] = items.map((entry) => [entry.id, entry.spawn ? `${eventName(entry.spawn)} · ${entry.spawn.at}s`
+      : entry.object?.name ?? entry.zone?.name ?? entry.task?.name ?? tools[entry.kind]]);
+    if (!group.length) objectOptions.unshift(['', 'Choose an object']);
+    options(select('object'), objectOptions, group.length ? selected : '');
     input('stage-name').value = stage().name;
     input('wave-name').value = active.name;
     select('goal').value = active.goal;
-    control('amount-label').textContent = { survive: 'Seconds to survive', collect: 'Snacks needed', boss: 'Switch hits needed' }[active.goal];
+    control('amount-label').textContent = { survive: 'Seconds to survive', collect: 'Snacks needed', boss: 'Switch hits needed', scripted: 'Scripted objective' }[active.goal];
+    input('amount').disabled = active.goal === 'scripted';
     input('amount').value = String(active.amount);
     control('window-label').hidden = active.goal !== 'boss';
     input('window').value = String(active.window);
@@ -213,24 +398,25 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
     input('boss-rest').value = String(active.bossRest ?? 0);
     select('tasks-once').value = active.tasksOnce ? 'once' : 'repeat';
     renderTasks();
-    control('zone-fields').hidden = !item.zone;
-    if (item.zone) {
-      input('zone-name').value = item.zone.name;
-      input('zone-radius').value = String(item.zone.radius);
-    }
-    renderSpawn(item.spawn);
+    renderGeometry(item, canEdit);
+    renderSpawn(canEdit ? item.spawn : undefined);
     renderSetup();
-    renderTimeline(control('timeline'), active, selected, select('timeline-scale').value, checkedEvents, (index, included) => {
-      if (included) checkedEvents.add(index);
-      else checkedEvents.delete(index);
+    const timeline = timelineObjects();
+    checkedEvents = new Set(timeline.filter((entry) => checkedEvents.has(entry.sceneId)).map(({ sceneId }) => sceneId));
+    const marks = new Set(timeline.flatMap((entry, index) => checkedEvents.has(entry.sceneId) ? [index] : []));
+    const activeIndex = timeline.findIndex(({ id }) => id === selected);
+    renderTimeline(control('timeline'), { ...active, zones: availableZones(), spawns: timeline.map(({ spawn }) => spawn) },
+      `spawn-${activeIndex}`, select('timeline-scale').value, marks, (index, included) => {
+      if (included) checkedEvents.add(timeline[index].sceneId);
+      else checkedEvents.delete(timeline[index].sceneId);
       showPatternStatus('');
       renderPatternSelection();
     }, (index) => {
-      selected = `spawn-${index}`;
+      chooseObject(timeline[index].id);
       render();
       select('object').focus({ preventScroll: true });
     }, (index, at) => {
-      change(() => { active.spawns[index].at = at; selected = `spawn-${index}`; });
+      change(() => { retime(timeline[index], at); chooseObject(timeline[index].id); });
       document.getElementById(`timeline-event-${index}`)?.focus({ preventScroll: true });
     });
     renderPatternTools();
@@ -241,22 +427,78 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
     control('wave-down').disabled = waveIndex === stage().waves.length - 1;
     control('remove-stage').disabled = draft.campaign.length <= 1;
     control('remove-wave').disabled = stage().waves.length <= 1;
-    control('remove-object').disabled = selected === 'start';
-    control('duplicate-event').disabled = !item.spawn;
+    control('remove-object').disabled = !canEdit || selected === 'start';
+    control('duplicate-event').disabled = !canEdit || !item.spawn;
+    control('move-object').disabled = !group.length;
+    control('move-object').textContent = group.length > 1 ? 'Move selection' : 'Move on map';
+    control('duplicate-selection').disabled = !group.length || !group.every(canCopy);
+    const selectionStatus = control('selection-status');
+    selectionStatus.textContent = mapMessage || (group.length > 1
+      ? `${group.length} selected${group.every(canCopy) ? '' : '. Starts, switches, and task beacons can only be moved.'}` : '');
+    selectionStatus.hidden = !selectionStatus.textContent;
     for (const button of palette.querySelectorAll('button')) {
       button.hidden = (button.dataset.tool === 'target' && active.goal !== 'boss')
         || (button.dataset.tool === 'beacon' && task()?.kind !== 'reach');
       button.setAttribute('aria-pressed', String(button.dataset.tool === tool));
     }
-    drawMap(items);
+    renderDecor();
+    arena.draw(items);
+    sceneEditor.render();
     const startLevel = setup()?.start.level ?? FRESH_START.level;
-    const waveIssue = validateCampaign([{ ...stage(), waves: [active] }], startLevel);
-    const issue = draft.campaign.length === 1 && stage().waves.length === 1 ? waveIssue : validateCampaign(draft.campaign, startLevel);
-    control('play').disabled = !ready || Boolean(issue);
-    control('play-wave').disabled = !ready || Boolean(waveIssue);
+    const waveIssue = compileCampaign([{ ...stage(), waves: [active] }], draft, startLevel).issue;
+    const issue = draft.campaign.length === 1 && stage().waves.length === 1 ? waveIssue : compileCampaign(draft.campaign, draft, startLevel).issue;
+    control('play').disabled = !ready || pendingImport !== undefined || Boolean(issue);
+    control('play-wave').disabled = !ready || pendingImport !== undefined || Boolean(waveIssue);
     control('undo').disabled = !history.canUndo;
     control('redo').disabled = !history.canRedo;
-    control('status').textContent = waveIssue || issue || (saveFailed ? 'Browser storage is unavailable. This draft lasts until you leave the page.' : 'Changes save automatically in this browser');
+    const storageNotice = saveFailed ? 'Browser storage is unavailable. This draft lasts until you leave the page.' : recovered
+      ? 'Could not read a saved draft. You can edit or export the draft shown here.' : '';
+    control('status').textContent = [storageNotice, waveIssue || issue].filter(Boolean).join(' ')
+      || 'Changes save automatically in this browser';
+  }
+
+  function renderGeometry(item: MapObject, canEdit: boolean): void {
+    control('wall-fields').hidden = !canEdit || !item.wall;
+    if (item.wall) {
+      const size = wallSize(item.wall);
+      const { x, y } = projectArenaPoint(item.wall);
+      input('wall-width').value = String(size.width);
+      input('wall-height').value = String(size.height);
+      input('wall-width').max = String(Math.min(MAX_WALL_SIZE, Math.floor(2 * Math.min(x - PADDING.x, CUSTOM_WIDTH - PADDING.x - x) + 1e-8)));
+      input('wall-height').max = String(Math.min(MAX_WALL_SIZE, Math.floor(2 * Math.min(y - PADDING.y, FIELD_HEIGHT - PADDING.y - y) + 1e-8)));
+    }
+    control('zone-fields').hidden = !canEdit || !item.zone;
+    const zone = item.zone;
+    if (!zone) return;
+    input('zone-name').value = zone.name;
+    select('zone-shape').value = zone.shape ?? 'circle';
+    control('zone-radius-field').hidden = !('radius' in zone);
+    control('zone-size').hidden = 'radius' in zone;
+    if ('radius' in zone) input('zone-radius').value = String(zone.radius);
+    else {
+      input('zone-width').value = String(zone.width);
+      input('zone-height').value = String(zone.height);
+    }
+  }
+
+  function renderDecor(): void {
+    const decor = layers();
+    decorIndex = clamp(decorIndex, 0, Math.max(0, decor.length - 1));
+    const active = decor[decorIndex];
+    paintDecor(decorContext, decor);
+    options(select('decor-layer'), decor.map(({ name }, index) => [String(index), name]), String(decorIndex));
+    select('decor-layer').disabled = !decor.length;
+    control('decor-fields').hidden = !active;
+    control('decor-add').disabled = decor.length >= MAX_DECOR_LAYERS;
+    if (!active) return;
+    input('decor-name').value = active.name;
+    input('decor-visible').checked = active.visible;
+    control('decor-back').disabled = decorIndex === 0;
+    control('decor-front').disabled = decorIndex === decor.length - 1;
+    for (const mode of ['paint', 'erase'] as const) {
+      control(`decor-${mode}`).disabled = !active.visible;
+      control(`decor-${mode}`).setAttribute('aria-pressed', String(tool === mode));
+    }
   }
 
   function showPatternStatus(message: string): void {
@@ -285,10 +527,10 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
       [id, `${index + 1}. ${name} (${events.length})`]), patternId);
     const taskChoices: [string, string][] = [['', 'Choose a destination task'], ...tasks().map(({ id, name, kind }, index): [string, string] =>
       [id, `${index + 1}. ${name} · ${TASK_NAMES[kind]}`])];
-    const zoneChoices: [string, string][] = [['', 'Choose a destination zone'], ...zones().map(({ id, name }, index): [string, string] =>
+    const zoneChoices: [string, string][] = [['', 'Choose a destination zone'], ...availableZones().map(({ id, name }, index): [string, string] =>
       [id, `${index + 1}. ${name}`])];
     const missingTasks = pattern.triggers.length > 0 && tasks().length === 0;
-    const missingZones = Boolean(pattern.zoneTriggers?.length) && zones().length === 0;
+    const missingZones = Boolean(pattern.zoneTriggers?.length) && availableZones().length === 0;
     const help = control('pattern-trigger-help');
     help.hidden = !missingTasks && !missingZones;
     help.textContent = missingTasks && missingZones ? 'Add a mini-task and a zone to map all pattern triggers.'
@@ -371,9 +613,9 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
     input('task-amount').value = String(current.amount);
     control('task-zone-field').hidden = current.kind !== 'hold';
     if (current.kind === 'hold') {
-      const choices: [string, string][] = [['', 'Choose a zone'], ...zones().map(({ id, name }, index): [string, string] =>
+      const choices: [string, string][] = [['', 'Choose a zone'], ...availableZones().map(({ id, name }, index): [string, string] =>
         [id, `${index + 1}. ${name}`])];
-      if (current.zoneId && !zones().some(({ id }) => id === current.zoneId)) choices.push([current.zoneId, 'Missing zone']);
+      if (current.zoneId && !availableZones().some(({ id }) => id === current.zoneId)) choices.push([current.zoneId, 'Missing zone']);
       options(select('task-zone'), choices, current.zoneId ?? '');
     }
     input('task-deadline').value = String(current.deadline);
@@ -389,7 +631,7 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
     if (!spawn) return;
     const triggers: [string, string][] = [['', 'Wave start'],
       ...tasks().map(({ id, name }, index): [string, string] => [`task:${id}`, `After task ${index + 1}: ${name}`]),
-      ...zones().map(({ id, name }, index): [string, string] => [`zone:${id}`, `Enter zone ${index + 1}: ${name}`])];
+      ...availableZones().map(({ id, name }, index): [string, string] => [`zone:${id}`, `Enter zone ${index + 1}: ${name}`])];
     const trigger = spawn.onZone ? `zone:${spawn.onZone}` : spawn.afterTask ? `task:${spawn.afterTask}` : '';
     if (!triggers.some(([id]) => id === trigger)) triggers.push([trigger, spawn.onZone ? 'Missing zone' : 'Missing task']);
     options(select('trigger'), triggers, trigger);
@@ -417,95 +659,91 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
     control('power-strength-label').textContent = effect === 'slow' ? 'Train speed reduction (%)' : 'Player speed increase (%)';
   }
 
-  function place(point: Point): void {
-    cursor = { ...point };
+  function place(at: Point): void {
     const activeTool = tool;
-    if (activeTool === 'select') return;
+    if (activeTool === 'select' || activeTool === 'box' || activeTool === 'pan' || activeTool === 'paint' || activeTool === 'erase') return;
+    const point = unprojectArenaPoint(at);
     change(() => {
       if (activeTool === 'move') {
-        Object.assign(objects().find(({ id }) => id === selected)!.point, point);
+        const items = movementItems(mapItems(), objects());
+        const anchor = items.find(({ id }) => id === selected);
+        if (!anchor) return;
+        const delta = moveTo(items, anchor, at, arena.snap());
+        moveMapObjects(items, delta);
+        arena.cursor(anchor.point);
+        tool = 'select';
       } else if (activeTool === 'start') {
         stage().start = point;
-        selected = 'start';
+        chooseObject('start');
       } else if (activeTool === 'wall') {
-        selected = `wall-${stage().walls.push(point) - 1}`;
+        chooseObject(`wall-${stage().walls.push(point) - 1}`);
       } else if (activeTool === 'target') {
         wave().target = point;
-        selected = 'target';
+        chooseObject('target');
       } else if (activeTool === 'beacon') {
         const current = task();
         if (current?.kind === 'reach') {
           current.point = point;
-          selected = `task-${current.id}`;
+          chooseObject(`task-${current.id}`);
         }
       } else if (activeTool === 'zone') {
         const list = wave().zones ??= [];
         const zone = { id: crypto.randomUUID(), name: `Zone ${list.length + 1}`, point, radius: 60 };
         list.push(zone);
-        selected = `zone-${zone.id}`;
+        chooseObject(`zone-${zone.id}`);
+      } else if (activeTool === 'plate' || activeTool === 'door' || activeTool === 'hazard' || activeTool === 'actor' || activeTool === 'waypoint') {
+        const entry = makeObject(activeTool, point);
+        (wave().scene ??= makeDocument()).nodes.push(entry);
+        mapCache = undefined;
+        chooseObject(`object-${entry.id}`);
       } else {
         const spawn: Spawn = activeTool === 'train'
           ? { at: 0, kind: 'train', point, direction: 'right', warning: 0.9 }
           : activeTool === 'powerup'
             ? { at: 0, kind: 'powerup', point, power: { label: POWER_NAMES.haste, effect: 'haste', duration: 5, strength: 50 } }
             : { at: 0, kind: activeTool, point };
-        selected = `spawn-${wave().spawns.push(spawn) - 1}`;
+        chooseObject(`spawn-${wave().spawns.push(spawn) - 1}`);
       }
     });
   }
 
-  for (const [key, text] of Object.entries({ select: 'Select', ...tools })) {
+  for (const [key, text] of Object.entries({ select: 'Select', box: 'Box select', pan: 'Pan', ...tools })) {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = text;
     button.dataset.tool = key;
-    button.addEventListener('click', () => { tool = key as EditorTool; render(); });
+    button.onclick = () => { arena.cancel(); tool = key as EditorTool; render(); };
     palette.append(button);
   }
 
-  map.addEventListener('click', (event) => {
-    const marker = (event.target as HTMLElement).closest<HTMLElement>('[data-id]');
-    if (marker && (tool === 'select' || event.detail === 0)) {
-      selected = marker.dataset.id!;
-      if (selected.startsWith('task-')) taskIndex = tasks().findIndex(({ id }) => `task-${id}` === selected);
-      render();
-      map.focus({ preventScroll: true });
-      return;
-    }
-    if (tool === 'select') return;
-    const rect = map.getBoundingClientRect();
-    place({
-      x: clamp(((event.clientX - rect.left) / rect.width - bounds.x) / (1 - 2 * bounds.x)),
-      y: clamp(((event.clientY - rect.top) / rect.height - bounds.y) / (1 - 2 * bounds.y)),
-    });
-  });
-
-  map.addEventListener('keydown', (event) => {
-    if (event.target !== map) return;
-    const { key } = event;
-    if (key === 'Enter' || key === ' ') place(cursor);
-    else if (key === 'ArrowLeft' || key === 'ArrowRight') cursor = { ...cursor, x: clamp(cursor.x + (key === 'ArrowLeft' ? -0.05 : 0.05)) };
-    else if (key === 'ArrowUp' || key === 'ArrowDown') cursor = { ...cursor, y: clamp(cursor.y + (key === 'ArrowUp' ? -0.05 : 0.05)) };
-    else return;
-    event.preventDefault();
-    drawMap(objects());
-  });
-
-  function selectLayout(): void {
-    selected = 'start';
+  function selectLayout(newStage = false): void {
+    arena.cancel();
+    chooseObject('start');
     checkedEvents.clear();
     clearPatternMappings();
     showPatternStatus('');
     taskIndex = 0;
     tool = 'select';
-    cursor = { ...stage().start };
+    if (newStage) {
+      decorIndex = 0;
+      arena.fit();
+    }
+    arena.cursor(stage().start);
   }
 
-  select('stage').addEventListener('change', () => { stageIndex = Number(select('stage').value); waveIndex = 0; selectLayout(); render(); });
-  select('wave').addEventListener('change', () => { waveIndex = Number(select('wave').value); selectLayout(); render(); });
+  select('stage').addEventListener('change', () => {
+    arena.cancel();
+    stageIndex = Number(select('stage').value);
+    waveIndex = 0;
+    selectLayout(true);
+    render();
+  });
+  select('wave').addEventListener('change', () => { arena.cancel(); waveIndex = Number(select('wave').value); selectLayout(); render(); });
   select('object').addEventListener('change', () => {
-    selected = select('object').value;
-    if (selected.startsWith('task-')) taskIndex = tasks().findIndex(({ id }) => `task-${id}` === selected);
+    const id = select('object').value;
+    if (!id) return;
+    arena.cancel();
+    chooseObject(id);
     render();
   });
   select('timeline-scale').addEventListener('change', render);
@@ -518,7 +756,7 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
   for (const field of ['pattern-name', 'pattern-offset', 'shift-offset']) {
     input(field).addEventListener('input', () => showPatternStatus(''));
   }
-  const checkedSpawns = () => wave().spawns.filter((_event, index) => checkedEvents.has(index));
+  const checkedTimeline = () => timelineObjects().filter(({ sceneId }) => checkedEvents.has(sceneId));
   control('save-pattern').onclick = () => {
     const name = input('pattern-name').value.trim();
     if (!name) {
@@ -527,12 +765,12 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
       return;
     }
     try {
-      const pattern = capturePattern(crypto.randomUUID(), name, checkedSpawns(), tasks(), zones());
+      const pattern = capturePattern(crypto.randomUUID(), name, checkedTimeline().map(({ spawn }) => spawn), tasks(), availableZones());
       change(() => {
         draft.patterns.push(pattern);
         patternId = pattern.id;
         clearPatternMappings();
-      });
+      }, true);
       input('pattern-name').value = '';
       showPatternStatus(`Saved ${pattern.name}.`);
     } catch (error) {
@@ -541,14 +779,14 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
   };
   control('shift-events').onclick = () => {
     try {
-      const events = checkedSpawns();
+      const events = checkedTimeline();
       const offset = input('shift-offset').valueAsNumber;
-      const delays = shiftedDelays(events, offset);
+      const delays = shiftedDelays(events.map(({ spawn }) => spawn), offset);
       if (!offset) {
         showPatternStatus('Enter a nonzero offset to shift the checked events.');
         return;
       }
-      change(() => events.forEach((event, index) => { event.at = delays[index]; }));
+      change(() => events.forEach((event, index) => retime(event, delays[index])));
       showPatternStatus(`Shifted ${events.length} ${events.length === 1 ? 'event' : 'events'}.`);
     } catch (error) {
       showPatternStatus((error as Error).message);
@@ -559,12 +797,17 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
     if (!pattern) return;
     try {
       const active = wave();
-      const events = instantiatePattern(pattern, active, patternMapping, input('pattern-offset').valueAsNumber, patternZoneMapping);
+      const events = instantiatePattern(pattern, { ...active, zones: availableZones() }, patternMapping, input('pattern-offset').valueAsNumber, patternZoneMapping);
       change(() => {
         const first = active.spawns.length;
-        for (const event of events) active.spawns.push(event);
-        checkedEvents = new Set(events.map((_event, index) => first + index));
-        selected = `spawn-${first}`;
+        const ids = events.map((event) => {
+          const id = freshID();
+          (event.point as MarkedPoint).nodeId = id;
+          active.spawns.push(event);
+          return id;
+        });
+        checkedEvents = new Set(ids);
+        chooseObject(`spawn-${first}`);
       });
       showPatternStatus(`Placed ${pattern.name} in ${active.name}.`);
     } catch (error) {
@@ -605,7 +848,7 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
     const activeTask = task();
     activeTask.kind = select('task-goal').value as TaskGoal;
     activeTask.amount = activeTask.kind === 'survive' ? 5 : 1;
-    if (activeTask.kind === 'hold' && zones().length === 1) activeTask.zoneId = zones()[0].id;
+    if (activeTask.kind === 'hold' && availableZones().length === 1) activeTask.zoneId = availableZones()[0].id;
     if (activeTask.kind !== 'hold') delete activeTask.zoneId;
     if (activeTask.kind !== 'reach' && tool === 'beacon') tool = 'select';
   }));
@@ -628,9 +871,7 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
   select('setup').addEventListener('change', () => {
     const id = select('setup').value || null;
     if (id === draft.selectedSetup) return;
-    draft.selectedSetup = id;
-    save(JSON.stringify(draft));
-    render();
+    change(() => { draft.selectedSetup = id; });
   });
   control('add-setup').onclick = () => {
     change(() => {
@@ -672,8 +913,13 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
   numberField('amount', (value) => { wave().amount = value; });
   for (const axis of ['x', 'y'] as const) {
     numberField(`position-${axis}`, (value) => {
-      const item = objects().find(({ id }) => id === selected);
-      if (item) item.point[axis] = value / 100;
+      const item = mapItems()[0];
+      if (!item) return;
+      const proposed = projectArenaPoint({ ...item.point, [axis]: value / 100 });
+      const bounds = mapObjectBounds(item);
+      proposed.x = clamp(proposed.x, bounds.left, bounds.right);
+      proposed.y = clamp(proposed.y, bounds.top, bounds.bottom);
+      item.point[axis] = clamp(unprojectArenaPoint(proposed)[axis]);
     });
   }
   numberField('window', (value) => { wave().window = value; });
@@ -683,7 +929,28 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
   numberField('task-deadline', (value) => { task().deadline = Number(value.toFixed(1)); });
   numberField('zone-radius', (value) => {
     const zone = selectedZone();
-    if (zone) zone.radius = value;
+    if (zone && 'radius' in zone) zone.radius = value;
+  });
+  for (const dimension of ['width', 'height'] as const) {
+    numberField(`wall-${dimension}`, (value) => {
+      const wall = mapItems()[0]?.wall;
+      if (wall) wall.size = { ...wallSize(wall), [dimension]: value };
+    });
+    numberField(`zone-${dimension}`, (value) => {
+      const zone = selectedZone();
+      if (zone && !('radius' in zone)) zone[dimension] = value;
+    });
+  }
+  select('zone-shape').onchange = () => change(() => {
+    const zone = selectedZone();
+    if (!zone) return;
+    const shape = select('zone-shape').value as NonNullable<EncounterZone['shape']>;
+    const size = zoneSize(zone);
+    const { id, name, point } = zone;
+    const next: EncounterZone = shape === 'circle'
+      ? { id, name, point, radius: Math.min(size.width, size.height) / 2 }
+      : { id, name, point, shape, ...size };
+    zones()[zones().indexOf(zone)] = next;
   });
   numberField('time', (value) => { const spawn = selectedSpawn(); if (spawn) spawn.at = Number(value.toFixed(1)); });
   numberField('repeat-count', (value) => { const spawn = selectedSpawn(); if (spawn) spawn.count = value; });
@@ -715,8 +982,7 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
     const power = selectedPower();
     if (!power) return;
     const effect = select('power-effect').value as PowerKind;
-    if (power.label === POWER_NAMES[power.effect]) power.label = POWER_NAMES[effect];
-    power.effect = effect;
+    Object.assign(power, withPowerEffect(power, effect));
   }));
   select('direction').addEventListener('change', () => change(() => {
     const spawn = selectedSpawn();
@@ -726,7 +992,7 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
     const campaign = draft.campaign;
     stageIndex = campaign.push(newStage(campaign.length + 1)) - 1;
     waveIndex = 0;
-    selectLayout();
+    selectLayout(true);
   });
   control('add-wave').onclick = () => change(() => { waveIndex = stage().waves.push(newWave(stage().waves.length + 1)) - 1; selectLayout(); });
   control('duplicate-wave').onclick = () => change(() => {
@@ -745,6 +1011,7 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
   control('remove-task').onclick = () => change(() => {
     const list = tasks();
     const [removed] = list.splice(taskIndex, 1);
+    mapGroup.delete(`task-${removed.id}`);
     if (selected === `task-${removed.id}`) selected = 'start';
     taskIndex = Math.max(0, Math.min(taskIndex, list.length - 1));
     if (task()?.kind !== 'reach' && tool === 'beacon') tool = 'select';
@@ -754,7 +1021,7 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
     campaign.splice(stageIndex, 1);
     stageIndex = Math.min(stageIndex, campaign.length - 1);
     waveIndex = 0;
-    selectLayout();
+    selectLayout(true);
   });
   control('remove-wave').onclick = () => change(() => {
     stage().waves.splice(waveIndex, 1);
@@ -784,37 +1051,118 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
   }
 
   control('move-object').onclick = () => {
+    arena.cancel();
     tool = 'move';
-    cursor = { ...objects().find(({ id }) => id === selected)!.point };
+    arena.cursor(objects().find(({ id }) => id === selected)!.point);
     render();
-    map.focus({ preventScroll: true });
+    arena.focus();
   };
-  control('remove-object').onclick = () => change(() => {
-    if (selected === 'target') wave().target = null;
-    else if (selected.startsWith('zone-')) wave().zones = zones().filter(({ id }) => `zone-${id}` !== selected);
-    else if (selected.startsWith('task-')) {
-      const entry = tasks().find(({ id }) => `task-${id}` === selected);
-      if (entry) entry.point = null;
+  control('duplicate-selection').onclick = () => {
+    const items = mapItems();
+    if (!items.length || !items.every(canCopy)) return;
+    const amount = arena.snap() || 20;
+    const requests = [{ x: amount, y: 0 }, { x: 0, y: amount }, { x: -amount, y: 0 }, { x: 0, y: -amount }];
+    const anchor = items.find(({ id }) => id === selected) ?? items[0];
+    const delta = requests.map((request) => mapDelta(items, anchor, request, 0)).find(({ x, y }) => x || y);
+    if (!delta) {
+      mapMessage = 'There is no room to offset this selection within the arena.';
+      render();
+      return;
     }
-    else if (selected.startsWith('wall-')) stage().walls.splice(Number(selected.slice(5)), 1);
-    else if (selected.startsWith('spawn-')) {
-      const removed = Number(selected.slice(6));
-      wave().spawns.splice(removed, 1);
-      checkedEvents = new Set([...checkedEvents].filter((index) => index !== removed)
-        .map((index) => index > removed ? index - 1 : index));
-    }
-    selected = 'start';
+    change(() => {
+      const copied = new Set<string>();
+      const zoneIds = new Map<string, string>();
+      for (const item of items) if (item.zone) zoneIds.set(item.zone.id, crypto.randomUUID());
+      for (const item of items) {
+        const point = translateObject(item, delta);
+        if (item.wall) {
+          const copy = { ...structuredClone(item.wall), ...point };
+          copied.add(`wall-${stage().walls.push(copy) - 1}`);
+        } else if (item.zone) {
+          const id = zoneIds.get(item.zone.id)!;
+          (wave().zones ??= []).push({ ...structuredClone(item.zone), id, point });
+          copied.add(`zone-${id}`);
+        } else if (item.spawn) {
+          const copy = { ...structuredClone(item.spawn), point };
+          if (copy.onZone) copy.onZone = zoneIds.get(copy.onZone) ?? copy.onZone;
+          copied.add(`spawn-${wave().spawns.push(copy) - 1}`);
+        }
+      }
+      mapGroup = copied;
+      selected = copied.values().next().value!;
+      mapMessage = '';
+    });
+  };
+
+  options(select('decor-tile'), Object.entries(TILE_NAMES), '1');
+  select('decor-layer').onchange = () => {
+    arena.cancel();
+    decorIndex = Number(select('decor-layer').value);
+    if (!layers()[decorIndex].visible) tool = 'select';
+    render();
+  };
+  select('decor-tile').onchange = () => { arena.cancel(); };
+  control('decor-add').onclick = () => change(() => {
+    const decor = stage().decor ??= [];
+    if (decor.length >= MAX_DECOR_LAYERS) return;
+    let index = 1;
+    while (decor.some(({ name }) => name === `Layer ${index}`)) index++;
+    decorIndex = decor.push(newDecorLayer(`Layer ${index}`)) - 1;
   });
+  input('decor-name').onchange = () => change(() => {
+    const layer = layers()[decorIndex];
+    layer.name = input('decor-name').value.trim() || layer.name;
+  });
+  input('decor-visible').onchange = () => change(() => {
+    layers()[decorIndex].visible = input('decor-visible').checked;
+    if (!layers()[decorIndex].visible && (tool === 'paint' || tool === 'erase')) tool = 'select';
+  });
+  for (const mode of ['paint', 'erase'] as const) {
+    control(`decor-${mode}`).onclick = () => {
+      arena.cancel();
+      tool = mode;
+      render();
+      arena.focus();
+    };
+  }
+  for (const [key, step] of [['back', -1], ['front', 1]] as const) {
+    control(`decor-${key}`).onclick = () => change(() => {
+      const decor = layers();
+      const next = decorIndex + step;
+      [decor[next], decor[decorIndex]] = [decor[decorIndex], decor[next]];
+      decorIndex = next;
+    });
+  }
+  control('decor-remove').onclick = () => change(() => {
+    const decor = layers();
+    decor.splice(decorIndex, 1);
+    if (!decor.length) delete stage().decor;
+    decorIndex = Math.min(decorIndex, Math.max(decor.length - 1, 0));
+    if (!decor[decorIndex]?.visible && (tool === 'paint' || tool === 'erase')) tool = 'select';
+  });
+  control('remove-object').onclick = () => {
+    const item = objects().find(({ id }) => id === selected);
+    if (!item?.scope || !item.sceneId || item.linked) return;
+    const { scope, sceneId } = item;
+    change(() => removeSceneNode(scope, sceneId));
+  };
   control('duplicate-event').onclick = () => change(() => {
     const spawn = selectedSpawn();
-    if (spawn) selected = `spawn-${wave().spawns.push(structuredClone(spawn)) - 1}`;
+    if (spawn) chooseObject(`spawn-${wave().spawns.push(structuredClone(spawn)) - 1}`);
   });
   control('undo').onclick = () => restore('undo');
   control('redo').onclick = () => restore('redo');
+  dialog.addEventListener('cancel', (event) => { if (arena.cancel()) event.preventDefault(); });
+  dialog.addEventListener('close', () => {
+    if (!dialog.open) {
+      arena.cancel();
+      clearCopyFeedback();
+    }
+  });
   dialog.addEventListener('keydown', (event) => {
     if (event.defaultPrevented || event.isComposing || event.altKey || (!event.ctrlKey && !event.metaKey)) return;
     const target = event.target;
-    if (target instanceof HTMLInputElement && target.type !== 'range' && target.type !== 'checkbox') return;
+    if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement && target.type !== 'range' && target.type !== 'checkbox') return;
     const key = event.key.toLowerCase();
     if (key !== 'z' && key !== 'y') return;
     event.preventDefault();
@@ -830,66 +1178,103 @@ export function mountEditor(playtest: (run: PlaytestRun) => void) {
     if (!file) return;
     fileInput.value = '';
     const request = ++importRequest;
+    pendingImport = request;
+    control('play').disabled = control('play-wave').disabled = true;
     showFileStatus(`Opening ${file.name}…`);
     try {
-      const imported = decodeLevelFile(await file.text());
-      if (request !== importRequest) return;
+      const source = await file.text();
+      if (request !== pendingImport) return;
+      const imported = decodeLevelFile(source);
+      initializeDraftIDs(imported);
       change(() => {
         draft = imported;
         stageIndex = waveIndex = 0;
-        selectLayout();
+        selectLayout(true);
       });
       showFileStatus(`Opened ${file.name}.`);
     } catch (error) {
-      if (request === importRequest) showFileStatus(error instanceof Error ? error.message : 'Could not open this level file.');
+      if (request === pendingImport) showFileStatus(error instanceof Error ? error.message : 'Could not open this level file.');
+    } finally {
+      if (request === pendingImport) {
+        pendingImport = undefined;
+        render();
+      }
     }
   });
-  control('export').onclick = () => {
+  const exportButton = control('export');
+  exportButton.onclick = async () => {
+    const json = encodeLevelFile(draft);
+    if (Capacitor.getPlatform() === 'android') {
+      exportButton.disabled = true;
+      try {
+        const { saved } = await levelExport.save({ name: LEVEL_FILENAME, json });
+        showFileStatus(saved ? 'Level file saved.' : 'Level export canceled.');
+      } catch {
+        showFileStatus('Could not save the level file. Use Copy level JSON to keep a copy.');
+      } finally {
+        exportButton.disabled = false;
+      }
+      return;
+    }
     const link = document.createElement('a');
-    const url = URL.createObjectURL(new Blob([encodeLevelFile(draft)], { type: 'application/json' }));
+    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
     link.href = url;
-    link.download = 'pantry-panic-levels.json';
+    link.download = LEVEL_FILENAME;
     dialog.append(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   control('copy-levels').onclick = async () => {
+    showFileStatus('');
+    const revision = fileStatusRevision;
     const json = encodeLevelFile(draft);
+    let copied = false;
     try {
       await navigator.clipboard.writeText(json);
-      showFileStatus('Level JSON copied. Paste it into a .json file to share.');
-    } catch {
-      showFileStatus('Copy the selected text and save it in a .json file.');
-      const text = control<HTMLTextAreaElement>('export-text');
-      text.hidden = false;
-      text.value = json;
-      text.focus();
-      text.select();
+      copied = true;
+    } catch { /* The selected text provides a fallback when clipboard access fails. */ }
+    if (revision !== fileStatusRevision || !dialog.open) return;
+    if (copied) {
+      showFileStatus('Level JSON copied. Paste it into a .json file to share.', true);
+      return;
     }
+    showFileStatus('Copy the selected text and save it in a .json file.', true);
+    const text = control<HTMLTextAreaElement>('export-text');
+    text.hidden = false;
+    text.value = json;
+    text.focus();
+    text.select();
   };
-  control('close').onclick = () => dialog.close();
+  control('close').onclick = () => { arena.cancel(); dialog.close(); };
   function runPlaytest(scope: PlaytestRun['scope']): void {
+    if (!dialog.open || !ready || pendingImport !== undefined) return;
     const active = setup();
-    const campaign: Campaign = scope === 'campaign' ? draft.campaign : [{ ...stage(), waves: [wave()] }];
-    dialog.close();
-    playtest(structuredClone({ campaign, scope, setupName: active?.name ?? FRESH_SETUP_NAME, start: active?.start ?? FRESH_START }));
+    const start = active?.start ?? FRESH_START;
+    const input: Campaign = scope === 'campaign' ? draft.campaign : [{ ...stage(), waves: [wave()] }];
+    const { campaign, issue } = compileCampaign(input, draft, start.level);
+    if (issue) { showFileStatus(issue); return; }
+    const started = playtest(structuredClone({ campaign, scope, setupName: active?.name ?? FRESH_SETUP_NAME, start }), () => {
+      arena.cancel();
+      showFileStatus('');
+      dialog.close();
+    });
+    if (!started) showFileStatus('Could not start the playtest. Return to this tab and try again.');
   }
   control('play').onclick = () => runPlaytest('campaign');
   control('play-wave').onclick = () => runPlaytest('wave');
   return {
     get open() { return dialog.open; },
-    show() { render(); renderPlaytestLog(); dialog.showModal(); },
-    enablePlaytest() { ready = true; render(); },
-    startPlaytestLog(scope: PlaytestRun['scope'], setupName: string) {
-      playtestLog = { scope, setupName, entries: [], total: 0 };
-      control<HTMLDetailsElement>('playtest-log').open = false;
+    show(fromPlaytest = false) {
+      dialog.showModal();
+      if (!fromPlaytest) arena.fit();
+      render();
+      renderPlaytestLog();
     },
-    recordPlaytestEntry(entry: PlaytestEntry) {
-      if (!playtestLog) return;
-      if (playtestLog.entries.length === PLAYTEST_LOG_LIMIT) playtestLog.entries.shift();
-      playtestLog.entries.push(entry);
-      playtestLog.total++;
+    enablePlaytest() { ready = true; render(); },
+    setPlaytestLog(summary: PlaytestSummary) {
+      playtestLog = summary;
+      control<HTMLDetailsElement>('playtest-log').open = false;
     },
   };
 }

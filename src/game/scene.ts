@@ -1,14 +1,18 @@
 import Phaser from 'phaser';
 import { drawMarket, drawPlayer, drawShieldTimer, drawToken, drawTrain, palette, tokenColor } from './art.ts';
-import { CUSTOM_WIDTH, POWER_COLORS, TARGET_RADIUS, WALL_SIZE, type Campaign } from './campaign.ts';
-import { FIELD_HEIGHT, formatScore, NARROW_FIELD, Round, SHIELD_DURATION, WIDE_FIELD, type PlaytestEntry, type Point, type RoundEvent, type TokenKind } from './round.ts';
+import { CUSTOM_WIDTH, POWER_COLORS, TARGET_RADIUS, type Campaign } from './campaign.ts';
+import { zoneSize } from './arena-geometry.ts';
+import { paintDecor, type DecorLayer } from './decor.ts';
+import { FIELD_HEIGHT, formatScore, NARROW_FIELD, Round, SHIELD_DURATION, WIDE_FIELD, type Point, type RoundEvent, type TokenKind } from './round.ts';
 import { SIMULATION_TICK } from './timing.ts';
 import type { PlaytestStart } from './playtest.ts';
+import type { PlaytestHistory } from './playtest-debug.ts';
+import { PlaytestOverlay } from './playtest-overlay.ts';
 
 interface AuthoredRound {
   campaign: Campaign;
   start?: PlaytestStart;
-  onPlaytestEntry?: (entry: PlaytestEntry) => void;
+  history?: PlaytestHistory;
 }
 
 interface SceneOptions {
@@ -16,7 +20,7 @@ interface SceneOptions {
   thumbnails: readonly HTMLCanvasElement[];
   input: () => Point;
   onEvent: (event: RoundEvent) => void;
-  onFrame: (round: Round) => void;
+  onFrame: (round: Round, immediate?: boolean) => void;
   onReady: (scene: MarketScene) => void;
 }
 
@@ -38,7 +42,14 @@ export class MarketScene extends Phaser.Scene {
   private width = WIDE_FIELD;
   private accumulator = 0;
   private world!: Phaser.GameObjects.Graphics;
+  private overlay!: PlaytestOverlay;
+  private debug = false;
+  private collisionOverlay = false;
+  private pathOverlay = false;
   private scenery!: Phaser.GameObjects.Image;
+  private decorImage!: Phaser.GameObjects.Image;
+  private decorTexture!: Phaser.Textures.CanvasTexture;
+  private drawnDecor?: readonly DecorLayer[];
   private particles: Particle[] = [];
   private popups: Popup[] = [];
   private idle = 0;
@@ -51,7 +62,10 @@ export class MarketScene extends Phaser.Scene {
 
   create(): void {
     this.scenery = this.add.image(0, 0, '__DEFAULT').setOrigin(0);
+    this.decorTexture = this.textures.createCanvas('stage-decoration', CUSTOM_WIDTH, FIELD_HEIGHT)!;
+    this.decorImage = this.add.image(0, 0, this.decorTexture).setOrigin(0).setVisible(false);
     this.world = this.add.graphics();
+    this.overlay = new PlaytestOverlay(this.add.graphics().setDepth(1));
     this.round = new Round(this.width);
     this.renderMarket();
     this.paintThumbnails();
@@ -59,7 +73,11 @@ export class MarketScene extends Phaser.Scene {
 
     const observer = new ResizeObserver(() => this.resizeField());
     observer.observe(this.options.parent);
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => observer.disconnect());
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      observer.disconnect();
+      this.textures.remove(this.decorTexture);
+      this.drawnDecor = undefined;
+    });
     this.resizeField();
     this.options.onReady(this);
   }
@@ -80,6 +98,28 @@ export class MarketScene extends Phaser.Scene {
     this.accumulator = 0;
   }
 
+  setDebugOverlays(collision: boolean, paths: boolean): void {
+    this.collisionOverlay = collision;
+    this.pathOverlay = paths;
+    this.draw();
+  }
+
+  stepPlaytest(): boolean {
+    if (!this.debug || this.running || this.round.ended) return false;
+    this.tick({ x: 0, y: 0 });
+    this.updateEffects(SIMULATION_TICK);
+    this.draw();
+    this.options.onFrame(this.round, true);
+    return true;
+  }
+
+  private tick(input: Point): void {
+    for (const event of this.round.step(SIMULATION_TICK, input)) {
+      this.visualFeedback(event);
+      this.options.onEvent(event);
+    }
+  }
+
   update(_time: number, ms: number): void {
     const dt = Math.min(ms / 1_000, 0.08);
     if (!this.running) {
@@ -94,10 +134,7 @@ export class MarketScene extends Phaser.Scene {
     const input = this.options.input();
     while (this.accumulator >= SIMULATION_TICK && this.running) {
       this.accumulator -= SIMULATION_TICK;
-      for (const event of this.round.step(SIMULATION_TICK, input)) {
-        this.visualFeedback(event);
-        this.options.onEvent(event);
-      }
+      this.tick(input);
     }
 
     this.updateEffects(dt);
@@ -107,7 +144,9 @@ export class MarketScene extends Phaser.Scene {
 
   private reset(preview: boolean, authored?: AuthoredRound): void {
     const campaign = authored?.campaign;
-    this.round = new Round(this.measureWidth(campaign), Math.random, campaign, authored?.onPlaytestEntry, authored?.start);
+    this.debug = Boolean(authored?.history);
+    this.round = new Round(this.measureWidth(campaign), Math.random, campaign, undefined, authored?.start, authored?.history);
+    this.overlay.clear();
     this.preview = preview;
     this.accumulator = 0;
     this.particles = [];
@@ -170,6 +209,16 @@ export class MarketScene extends Phaser.Scene {
   }
 
   private draw(): void {
+    this.overlay.draw(this.round, this.debug && this.collisionOverlay, this.debug && this.pathOverlay);
+    const decor = this.round.decor;
+    if (decor !== this.drawnDecor) {
+      this.drawnDecor = decor;
+      this.decorImage.setVisible(Boolean(decor?.length));
+      if (decor?.length) {
+        paintDecor(this.decorTexture.context, decor);
+        this.decorTexture.refresh();
+      }
+    }
     const g = this.world;
     g.clear();
     const time = this.preview ? this.idle : this.round.seconds;
@@ -186,16 +235,40 @@ export class MarketScene extends Phaser.Scene {
     for (const zone of this.round.zones) {
       const color = zone.active ? palette.cyan : palette.lime;
       const alpha = zone.active ? 0.95 : zone.entered ? 0.3 : 0.65;
-      g.fillStyle(color, zone.active ? 0.18 : 0.07).fillCircle(zone.point.x, zone.point.y, zone.radius);
-      g.lineStyle(zone.active ? 3 : 2, color, alpha).strokeCircle(zone.point.x, zone.point.y, zone.radius);
+      const { width, height } = zoneSize(zone);
+      const { x, y } = zone.point;
+      g.fillStyle(color, zone.active ? 0.18 : 0.07).lineStyle(zone.active ? 3 : 2, color, alpha);
+      if (zone.shape === 'rectangle') {
+        g.fillRect(x - width / 2, y - height / 2, width, height).strokeRect(x - width / 2, y - height / 2, width, height);
+      } else if ('radius' in zone) {
+        g.fillCircle(x, y, zone.radius).strokeCircle(x, y, zone.radius);
+      } else {
+        g.fillEllipse(x, y, width, height).strokeEllipse(x, y, width, height);
+      }
     }
-    for (const wall of this.round.walls) {
-      const x = wall.x - WALL_SIZE / 2;
-      const y = wall.y - WALL_SIZE / 2;
-      g.fillStyle(0x30243a).fillRoundedRect(x, y, WALL_SIZE, WALL_SIZE, 4);
-      g.lineStyle(2, 0xa07eae).strokeRoundedRect(x, y, WALL_SIZE, WALL_SIZE, 4);
-      g.lineStyle(2, 0x745680).lineBetween(x + 9, y + 9, x + WALL_SIZE - 9, y + WALL_SIZE - 9);
-      g.lineBetween(x + WALL_SIZE - 9, y + 9, x + 9, y + WALL_SIZE - 9);
+    for (const { left, right, top, bottom } of this.round.walls) {
+      g.fillStyle(0x30243a).fillRect(left, top, right - left, bottom - top);
+      g.lineStyle(2, 0xa07eae).strokeRect(left, top, right - left, bottom - top);
+      g.lineStyle(2, 0x745680).lineBetween(left + 9, top + 9, right - 9, bottom - 9);
+      g.lineBetween(right - 9, top + 9, left + 9, bottom - 9);
+    }
+    for (const object of this.round.gameplayObjects) {
+      if (object.kind === 'door' && object.bounds) {
+        const { left, right, top, bottom } = object.bounds;
+        const color = object.open ? palette.cyan : 0xc19cda;
+        g.fillStyle(color, object.open ? 0.08 : 0.45).fillRect(left, top, right - left, bottom - top);
+        g.lineStyle(2, color, object.open ? 0.55 : 1).strokeRect(left, top, right - left, bottom - top);
+      } else if ((object.kind === 'plate' || object.kind === 'hazard') && object.bounds) {
+        const { left, right, top, bottom } = object.bounds;
+        const color = object.kind === 'hazard' ? palette.pink : object.pressed ? palette.lime : palette.cyan;
+        g.fillStyle(color, object.enabled ? 0.25 : 0.04).fillRect(left, top, right - left, bottom - top);
+        g.lineStyle(2, color, object.enabled ? 0.85 : 0.3).strokeRect(left, top, right - left, bottom - top);
+      } else if (object.kind === 'actor' && object.location && object.enabled) {
+        const { x, y } = object.location;
+        g.fillStyle(0xce7a8d).fillCircle(x, y, 13);
+        g.lineStyle(2, palette.pink).strokeCircle(x, y, 13);
+        g.fillStyle(0x2c1b30).fillCircle(x - 4, y - 2, 2).fillCircle(x + 4, y - 2, 2);
+      }
     }
     const bossSwitch = this.round.bossSwitch;
     if (bossSwitch) {

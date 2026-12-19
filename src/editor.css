@@ -62,6 +62,8 @@
 .editor-inspector label > :is(input, select) { width: 100%; }
 .editor-inspector .editor-actions { gap: 5px; }
 
+.editor-map-controls { margin-bottom: 8px; }
+.editor-map-controls output { min-width: 4ch; font: .8rem var(--mono); }
 .editor-map {
   --cursor-x: 50%;
   --cursor-y: 50%;
@@ -69,27 +71,45 @@
   isolation: isolate;
   aspect-ratio: 760 / 600;
   background-color: #241c31;
-  background-image: linear-gradient(90deg, #6a557441 1px, transparent 1px), linear-gradient(#6a557441 1px, transparent 1px);
-  background-size: 5% 6.3333%;
   border-radius: 10px;
   box-shadow: inset 0 0 0 1px #594567;
   overflow: hidden;
   cursor: crosshair;
+  touch-action: none;
+  user-select: none;
 }
 
-.editor-map::before {
+.editor-world { position: absolute; inset: 0; transform-origin: 0 0; }
+#editor-decor-canvas, .editor-grid { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.editor-grid {
+  background-image: linear-gradient(90deg, #82728d55 1px, transparent 1px), linear-gradient(#82728d55 1px, transparent 1px);
+  background-size: var(--grid-x, 5%) var(--grid-y, 6.3333%);
+}
+.editor-map:is([data-tool=paint], [data-tool=erase]) .editor-grid { background-size: var(--tile-x) var(--tile-y); }
+.editor-world::before {
   content: '';
   position: absolute;
   inset: 9% 5.92%;
   border: 1px solid #b5a1bf5f;
   border-radius: 8px;
   pointer-events: none;
+  z-index: 1;
 }
 
 .editor-map:focus-visible { outline: 2px solid var(--lilac); outline-offset: 4px; }
 .editor-map[data-tool=select] { cursor: default; }
-.editor-map:focus-visible::after {
-  content: '+';
+.editor-map[data-tool=pan] { cursor: grab; }
+.editor-map[data-tool=pan]:active, .editor-map[data-dragging] { cursor: grabbing; }
+.editor-map[data-tool=select] .editor-marker { cursor: grab; }
+.editor-marquee {
+  position: absolute;
+  z-index: 4;
+  border: 1px solid var(--cyan, #83edff);
+  background: #83edff24;
+  pointer-events: none;
+}
+.editor-map-cursor {
+  visibility: hidden;
   position: absolute;
   z-index: 3;
   left: var(--cursor-x);
@@ -98,6 +118,7 @@
   color: white;
   pointer-events: none;
 }
+.editor-map:focus-visible .editor-map-cursor { visibility: visible; }
 .editor-marker {
   --marker-color: var(--lilac);
   position: absolute;
@@ -116,7 +137,7 @@
 }
 .editor-marker[aria-pressed=true] { box-shadow: 0 0 0 2px white; z-index: 3; }
 .editor-marker[data-kind=start] { --marker-color: var(--lime); }
-.editor-marker[data-kind=wall] { width: 7.1053%; border-radius: 4px; background: #47354d; }
+.editor-marker[data-kind=wall] { aspect-ratio: auto; border-radius: 2px; background: #47354d; }
 .editor-marker[data-kind=shield] { --marker-color: #83edff; }
 .editor-marker[data-kind=rotten], .editor-marker[data-kind=deadly], .editor-marker[data-kind=train] { --marker-color: var(--pink); }
 .editor-marker[data-kind=target], .editor-marker[data-kind=citrus] { --marker-color: #ffbf58; }
@@ -239,6 +260,20 @@
   pointer-events: none;
 }
 .editor-zone-ring.selected-zone { border-style: solid; background: #dcff7026; }
+.editor-zone-ring[data-shape=rectangle] { border-radius: 0; }
+.editor-position-fields[hidden] { display: none; }
+.editor-scene summary { cursor: pointer; margin-bottom: 8px; color: var(--lilac); }
+.editor-scene details { margin-top: 12px; }
+.editor-scene select, .editor-scene .editor-actions label { min-width: 0; max-width: 100%; }
+.editor-scene-tree, .editor-scene-tree ul { list-style: none; padding-left: 15px; margin: 5px 0; }
+.editor-scene-tree { padding-left: 0; max-height: 23rem; overflow: auto; }
+.editor-scene-tree li { margin: 2px 0; }
+.editor-scene-tree button { max-width: 90%; margin-right: 3px; overflow-wrap: anywhere; }
+.editor-scene textarea { display: block; width: 100%; margin: 4px 0; min-width: 0; padding: 8px; resize: vertical;
+  color: var(--ink); background: var(--panel); border: 1px solid var(--border); border-radius: 6px; font: .8rem var(--mono); }
+.editor-scene [hidden] { display: none; }
+.editor-marker:is([data-kind=door], [data-kind=hazard], [data-kind=plate]) { aspect-ratio: auto; border-radius: 3px; background: #2a2233dd; }
+.editor-marker:is([data-kind=actor], [data-kind=hazard]) { --marker-color: var(--pink); }
 
 @media (max-width: 430px) {
   .editor-workbench { padding: 9px; }

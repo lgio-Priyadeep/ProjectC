@@ -11,8 +11,14 @@ export class GameInput {
   private pad: Gamepad | null = null;
   private buttons = { confirm: false, pause: false };
   private menuDirection = 0;
+  private readonly target: HTMLElement;
+  private readonly joystick: HTMLElement;
+  private readonly active: () => boolean;
 
-  constructor(private target: HTMLElement, private joystick: HTMLElement, private active: () => boolean) {
+  constructor(target: HTMLElement, joystick: HTMLElement, active: () => boolean) {
+    this.target = target;
+    this.joystick = joystick;
+    this.active = active;
     document.addEventListener('keydown', (event) => {
       if (!this.active() || event.altKey || event.ctrlKey || event.metaKey || !keyMap.has(event.code)) return;
       this.keys.add(event.code);
@@ -29,6 +35,7 @@ export class GameInput {
   }
 
   read(): Point {
+    if (!this.active()) return { x: 0, y: 0 };
     const held = (first: string, alternate: string) => Number(this.keys.has(first) || this.keys.has(alternate));
     const x = held('ArrowRight', 'KeyD') - held('ArrowLeft', 'KeyA');
     const y = held('ArrowDown', 'KeyS') - held('ArrowUp', 'KeyW');
@@ -47,7 +54,12 @@ export class GameInput {
   }
 
   pollGamepad(onConfirm: () => void, onPause: () => void, onNavigate: (direction: number) => void): void {
-    this.pad = Array.from(navigator.getGamepads?.() ?? []).find((pad) => pad?.connected && pad.mapping === 'standard') ?? null;
+    try {
+      this.pad = Array.from(navigator.getGamepads?.() ?? []).find((pad) => pad?.connected && pad.mapping === 'standard') ?? null;
+    } catch (error) {
+      if (!(error instanceof DOMException) || error.name !== 'SecurityError') throw error;
+      this.pad = null;
+    }
     const confirm = this.pad?.buttons[0]?.pressed ?? false;
     const pause = this.pad?.buttons[9]?.pressed ?? false;
     const x = this.pad?.axes[0] ?? 0;

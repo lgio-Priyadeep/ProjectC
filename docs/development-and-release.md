@@ -17,6 +17,8 @@ npm run dev
 
 Open the URL printed by Vite. The dev and preview servers bind to `127.0.0.1` and default to ports `5173` and `4173`, respectively. Choose **Play arcade** for randomized survival, **Play campaign** for the bundled three-stage campaign, or **Level editor** to author and playtest a draft. Keep the same protocol, hostname, port, and browser profile to reopen a local draft. To move a draft between dev, preview, and another device, export and import its level file. Loopback URLs and HTTPS provide the secure browser context used by `crypto.randomUUID()` when the editor creates IDs. [Editor drafts and level files](level-editor.md#undo-edits-and-move-levels-between-browsers) · [Vite 7 deployment guide](https://v7.vite.dev/guide/static-deploy)
 
+For a machine transfer, follow the [session handoff](editor-handoff.md). Extract the complete source into a fresh directory, including the lockfile, examples and native projects. Run `npm ci` on the destination with registry access or a populated npm cache. Leave dependency folders and build outputs behind. Transfer browser drafts through [level export](level-editor.md#undo-edits-and-move-levels-between-browsers).
+
 ### Tooling and libraries
 
 | Dependency | Use |
@@ -36,7 +38,7 @@ Check the package manifest for the Node minimum, scripts, and dependency ranges.
 | --- | --- | --- |
 | `npm ci` | Installs versions from the package lock. | `node_modules/` |
 | `npm run dev` | Serves source with Vite for local development. | Loopback development URL |
-| `npm test` | Runs the arcade, campaign, level-file, history, pattern, geometry, and zone tests with Node's built-in runner. | Console results and exit status |
+| `npm test` | Runs all `tests/*.test.ts` files, including gameplay, file compatibility, map edits, inspector, input and offline worker checks. [Coverage](testing.md#automated-checks) | Console results and exit status |
 | `npm run build` | Runs `tsc --noEmit`, then `vite build`, then `node scripts/build-offline.mjs`. | `dist/`, including `sw.js` |
 | `npm run preview` | Serves the last completed `dist/` build for local testing. | Loopback production-preview URL |
 | `npm run native:sync` | Runs the production build and then `cap sync`. | Bundled assets and updated project metadata in both native projects |
@@ -76,8 +78,9 @@ The web manifest requests standalone display, relative start URL and scope, them
 | Registration | `main.ts` registers relative `sw.js` after window load on production web builds with service worker support. Vite dev mode and native Capacitor skip registration. |
 | Install | The worker fetches and precaches all listed assets using reload requests. Initial offline use depends on this step completing successfully. |
 | Activate | The worker deletes obsolete Pantry Panic caches for its own scope and claims clients. A new worker follows the browser's normal waiting lifecycle because the code does not call `skipWaiting()`. |
-| Root or `index.html` navigation | The worker tries the network. If the fetch rejects, it serves cached `index.html`. An HTTP error response from the network does not trigger this fallback. |
+| Root or `index.html` navigation | The worker tries the network and serves the installed `index.html` if the fetch fails or the server returns a 5xx response. HTTP 4xx responses still reach the browser. |
 | Known static asset | The worker uses the build's cache first, matches the exact URL with `ignoreVary: true`, and falls back to the network on a cache miss. |
+| Asset from a waiting update | For URLs in `assets/`, the active worker can also use an exact match from another Pantry Panic cache in the same scope. This lets a newly loaded page start if connectivity drops before the waiting worker activates. |
 | Other requests | The worker leaves them to the browser. |
 
 When testing a deployment upgrade, visit online so the browser can discover the new worker and assets. A waiting worker may need the previous app tabs to close before it activates. [Offline and upgrade checks](testing.md#offline-and-upgrade-checks)
@@ -131,7 +134,11 @@ Push-Location android
 Pop-Location
 ```
 
-On a Unix-like shell, run `./gradlew :app:assembleDebug` inside `android/`. The debug APK is expected in `android/app/build/outputs/apk/debug/app-debug.apk` after a successful build. The Android activity extends Capacitor's `BridgeActivity` and installs the AndroidX splash screen before `super.onCreate()`. Launcher resources and the launch theme live under `android/app/src/main/res/`. [Main activity](../android/app/src/main/java/com/pantrypanic/arcade/MainActivity.java) · [Launch theme](../android/app/src/main/res/values/styles.xml)
+On a Unix-like shell, run `./gradlew :app:assembleDebug` inside `android/`. If extraction dropped the executable bit, use `sh gradlew :app:assembleDebug`. The debug APK is expected in `android/app/build/outputs/apk/debug/app-debug.apk` after a successful build. The Android activity extends Capacitor's `BridgeActivity` and installs the AndroidX splash screen before `super.onCreate()`. Launcher resources and the launch theme live under `android/app/src/main/res/`. [Main activity](../android/app/src/main/java/com/pantrypanic/arcade/MainActivity.java) · [Launch theme](../android/app/src/main/res/values/styles.xml)
+
+[MainActivity](../android/app/src/main/java/com/pantrypanic/arcade/MainActivity.java) registers [LevelExportPlugin](../android/app/src/main/java/com/pantrypanic/arcade/LevelExportPlugin.java) before bridge startup and signals `pantry-panic:activity-pause` on pause. The plugin stages a UTF-8 snapshot in app cache, removes the JSON payload from the pending call and opens Android's `ACTION_CREATE_DOCUMENT` picker. Check cancellation, failed writes and successful saves separately. The plugin cleans up the staged file after the picker result.
+
+On the web and iOS, [the editor](../src/editor.ts) requests a download through a Blob URL. WebView handling can vary. **Copy level JSON** uses the Clipboard API with a manual selection fallback. Verify the saved content by importing it again. [Native smoke checks](testing.md#native-smoke-checks)
 
 For store distribution, set the release signing configuration and version, build a signed Android App Bundle, and validate it on the intended devices. The app identifier and version settings in the native project are separate from `package.json`. [Capacitor Google Play guide](https://capacitorjs.com/docs/android/deploying-to-google-play)
 
@@ -160,6 +167,8 @@ Treat `dist/`, `node_modules/`, browser session data, and native copied web asse
 Use the [test and verification matrix](testing.md#release-verification) to distinguish a synced Capacitor shell from a compiled, installed, device-tested native app.
 
 ## Keeping the docs current
+
+- When an editor phase ships, update the [roadmap](editor-roadmap.md), [handoff](editor-handoff.md), user walkthrough and regression checks together. Record which environments actually ran and any unresolved issues. Keep hosted release claims separate from local capabilities.
 
 - For scoring, pickup, or level changes, update the gameplay reference. Update the README and the in-game guide when the player-facing rules change. [Gameplay reference](gameplay.md) · [In-game guide](../index.html)
 - For campaign schema, editor controls, or task, zone, pattern, and boss timing changes, update the editor guide, campaign rules, and affected checks. Verify file format changes against both JSON examples, the decoder, and the playtest validator. Check compatibility with older exports and drafts. [Level file format](level-editor.md#level-file-format) · [Loading Bay example](../examples/loading-bay.json) · [Campaign rules](gameplay.md#authored-campaigns) · [Editor browser checks](testing.md#level-editor-and-campaign-playtests)

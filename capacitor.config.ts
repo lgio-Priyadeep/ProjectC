@@ -5,6 +5,9 @@ const config: CapacitorConfig = {
   appName: 'Pantry Panic',
   webDir: 'dist',
   backgroundColor: '#100e16',
+  plugins: {
+    SystemBars: { style: 'DARK' },
+  },
 };
 
 export default config;

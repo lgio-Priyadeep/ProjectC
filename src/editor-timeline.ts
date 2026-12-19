@@ -1,4 +1,5 @@
 import { POWER_NAMES, type Spawn, type Wave } from './game/campaign.ts';
+import { shiftedDelays } from './game/encounter-pattern.ts';
 
 export function eventName(spawn: Spawn): string {
   if (spawn.kind === 'powerup') return spawn.power.label || POWER_NAMES[spawn.power.effect];
@@ -62,7 +63,7 @@ export function renderTimeline(
     slider.type = 'range';
     slider.min = '0';
     slider.max = String(extent);
-    slider.step = '0.1';
+    slider.step = 'any';
     slider.value = String(spawn.at);
     slider.id = `timeline-event-${index}`;
     slider.setAttribute('aria-label', `Start time for ${eventName(spawn)}, event ${index + 1}`);
@@ -88,8 +89,23 @@ export function renderTimeline(
       slider.disabled = true;
       time.title = 'Choose a larger scale to drag this event';
     }
-    slider.oninput = () => draw(slider.valueAsNumber);
+    slider.oninput = () => {
+      const at = Math.round(slider.valueAsNumber * 10) / 10;
+      slider.value = String(at);
+      draw(at);
+    };
     slider.onchange = () => retime(index, slider.valueAsNumber);
+    slider.onkeydown = (event) => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const step = event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -0.1
+        : event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 0.1 : 0;
+      if (!step) return;
+      event.preventDefault();
+      const at = slider.valueAsNumber;
+      const bounded = Math.max(0, Math.min(extent, at + step));
+      const next = bounded === 0 || bounded === extent ? bounded : shiftedDelays([{ at }], step)[0];
+      if (next !== at) retime(index, next);
+    };
     row.append(checkbox, label, track);
     return row;
   });

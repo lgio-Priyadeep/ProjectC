@@ -88,20 +88,24 @@
 
             <div class="overlay" id="results" hidden aria-labelledby="results-title">
               <div class="dialog-content">
-                <p class="eyebrow" id="record" hidden>New high score</p>
-                <p class="eyebrow" id="campaign-progress" hidden></p>
-                <h2 id="results-title">Game over</h2>
-                <div class="results-stats">
-                  <span>Score<strong id="final-score">0.00</strong></span>
-                  <span>Level<strong id="final-level">1</strong></span>
-                  <span>Best Sweep<strong id="final-sweep">0</strong></span>
+                <div class="result-details" role="region" aria-label="Run summary" tabindex="0">
+                  <p class="eyebrow" id="record" hidden>New high score</p>
+                  <p class="eyebrow" id="campaign-progress" hidden></p>
+                  <h2 id="results-title">Game over</h2>
+                  <div class="results-stats">
+                    <span>Score<strong id="final-score">0.00</strong></span>
+                    <span>Level<strong id="final-level">1</strong></span>
+                    <span>Best Sweep<strong id="final-sweep">0</strong></span>
+                  </div>
+                  <section class="favorite-fruits" id="favorite-fruits" aria-labelledby="favorite-fruits-title" hidden>
+                    <h3 id="favorite-fruits-title">Favorite fruit</h3>
+                    <ol id="favorite-fruit-ranking"></ol>
+                  </section>
                 </div>
-                <section class="favorite-fruits" id="favorite-fruits" aria-labelledby="favorite-fruits-title" hidden>
-                  <h3 id="favorite-fruits-title">Favorite fruit</h3>
-                  <ol id="favorite-fruit-ranking"></ol>
-                </section>
-                <button class="primary-button" id="again" type="button"><span data-icon="rotate"></span><span id="again-label">Play again</span></button>
-                <button class="text-button" id="title-screen" type="button">Return to title</button>
+                <div class="result-actions">
+                  <button class="primary-button" id="again" type="button"><span data-icon="rotate"></span><span id="again-label">Play again</span></button>
+                  <button class="text-button" id="title-screen" type="button">Return to title</button>
+                </div>
               </div>
             </div>
           </div>
@@ -110,6 +114,41 @@
             <span><span class="live-dot"></span> <span id="arena-status" role="status">Ready to play</span></span>
             <span id="elapsed" aria-label="Elapsed time">00:00</span>
           </div>
+          <section id="playtest-tools" class="playtest-tools" aria-label="Playtest tools" hidden>
+            <div class="playtest-toolbar">
+              <button id="debug-pause" type="button">Pause playtest</button>
+              <button id="debug-step" type="button" hidden>Advance one tick</button>
+              <button id="debug-restart" type="button" hidden>Restart playtest</button>
+              <button id="debug-back" type="button" hidden>Back to editor</button>
+              <button id="debug-inspect" type="button" aria-expanded="false" aria-controls="debug-panel">Inspector</button>
+              <label><input id="debug-collision" type="checkbox"> Collision bounds</label>
+              <label><input id="debug-paths" type="checkbox"> Paths</label>
+            </div>
+            <div id="debug-panel" class="debug-panel" hidden>
+              <p id="debug-clock" class="debug-clock"></p>
+              <p id="debug-objective"></p>
+              <div class="playtest-toolbar">
+                <label>Show
+                  <select id="debug-category">
+                    <option value="log">Event log</option>
+                    <option value="objects">Gameplay objects and timers</option>
+                    <option value="zones">Trigger zones</option>
+                    <option value="scheduled">Scheduled cues</option>
+                    <option value="zone">Waiting for zone</option>
+                    <option value="task">Waiting for task</option>
+                    <option value="actors">Player, pickups, and trains</option>
+                  </select>
+                </label>
+                <button id="debug-prev" type="button">Previous</button>
+                <button id="debug-next" type="button">Next</button>
+                <button id="debug-latest" type="button" hidden>Latest</button>
+                <span id="debug-range"></span>
+              </div>
+              <div id="debug-scroll" class="debug-scroll" role="region" aria-label="Inspector entries" tabindex="0">
+                <ol id="debug-rows"></ol>
+              </div>
+            </div>
+          </section>
         </section>
 
         <aside class="guide" aria-label="High score and gameplay help">
@@ -198,10 +237,131 @@
         <section class="editor-map-panel" aria-labelledby="map-title">
           <h3 id="map-title">Arena</h3>
           <div class="editor-palette" role="group" aria-label="Placement tools"></div>
-          <div id="editor-map" class="editor-map" tabindex="0" role="group" aria-label="Arena layout" aria-describedby="editor-map-help">
-            <div id="editor-markers"></div>
+          <div class="editor-map-controls editor-actions" role="group" aria-label="Arena view">
+            <button id="editor-zoom-out" type="button" aria-label="Zoom out">−</button>
+            <button id="editor-fit" type="button">Fit</button>
+            <button id="editor-zoom-in" type="button" aria-label="Zoom in">+</button>
+            <output id="editor-zoom-level" aria-label="Zoom level">100%</output>
+            <label>Snap <select id="editor-snap"><option value="0">Off</option><option value="10">10 units</option><option value="20">20 units</option><option value="40">40 units</option></select></label>
           </div>
-          <p id="editor-map-help">Choose a tool and click the arena, or focus it and use arrow keys and Enter. Player start and walls apply to the whole stage. Zones, pickups, and trains belong to the selected wave.</p>
+          <div id="editor-map" class="editor-map" tabindex="0" role="group" aria-label="Arena layout" aria-describedby="editor-map-help">
+            <div id="editor-world" class="editor-world">
+              <canvas id="editor-decor-canvas" width="760" height="600" aria-hidden="true"></canvas>
+              <div class="editor-grid"></div>
+              <div id="editor-markers"></div>
+              <div id="editor-marquee" class="editor-marquee" hidden></div>
+              <div class="editor-map-cursor" aria-hidden="true">+</div>
+            </div>
+          </div>
+          <p id="editor-map-help">Drag a marker to move it. Shift-click or Shift+Space adds it to your selection. Drag empty space or use Box select. Use the arrow keys and Enter to place objects. Ctrl+wheel or ⌘+wheel zooms the arena.</p>
+          <details class="editor-workbench editor-scene">
+            <summary>Scene tree, templates, and scripts</summary>
+            <div class="editor-actions">
+              <label>Scene <select id="editor-scene-scope"><option value="stage">Stage layout</option><option value="wave" selected>Selected wave</option></select></label>
+              <button id="editor-scene-add-group" type="button">Group selection</button>
+              <button id="editor-scene-add-controller" type="button">Add controller</button>
+              <button id="editor-scene-add-objective" type="button">Add objective</button>
+              <button id="editor-scene-add-rule" type="button">Add rule</button>
+            </div>
+            <p id="editor-scene-message" class="editor-hint" role="status"></p>
+            <ul id="editor-scene-tree" class="editor-scene-tree" aria-label="Scene objects"></ul>
+            <div id="editor-scene-row-fields" hidden>
+              <div class="editor-task-fields">
+                <label>Node name <input id="editor-scene-name" maxlength="64"></label>
+                <label>Reference ID <input id="editor-scene-node-id" readonly></label>
+                <label>Parent group <select id="editor-scene-parent"></select></label>
+              </div>
+              <div class="editor-actions">
+                <button id="editor-scene-reparent" type="button">Change parent</button>
+                <button id="editor-scene-remove" type="button">Remove node</button>
+              </div>
+            </div>
+            <div id="editor-scene-object-fields" hidden>
+              <label><input id="editor-scene-active" type="checkbox"> Enabled at start (doors start closed)</label>
+              <div id="editor-scene-size-fields" class="editor-task-fields">
+                <label>Width <input id="editor-scene-width" type="number" min="12" max="240"></label>
+                <label>Height <input id="editor-scene-height" type="number" min="12" max="240"></label>
+              </div>
+              <label id="editor-scene-speed-row">Maximum actor speed <input id="editor-scene-speed" type="number" min="0" max="900"></label>
+              <button id="editor-scene-apply-object" type="button">Apply object settings</button>
+              <label>Attached script <select id="editor-scene-attachment"></select></label>
+              <p id="editor-scene-binding-help" class="editor-hint"></p>
+              <label>Script bindings <textarea id="editor-scene-script-bindings" rows="4" spellcheck="false"></textarea></label>
+              <button id="editor-scene-apply-attachment" type="button">Apply attachment</button>
+            </div>
+            <label id="editor-scene-goal-row" hidden>Wave objective <select id="editor-scene-goal-objective"></select></label>
+            <div id="editor-scene-rule-fields" hidden>
+              <label>Rule JSON <textarea id="editor-scene-rule-source" rows="9" spellcheck="false"></textarea></label>
+              <button id="editor-scene-apply-rule" type="button">Apply rule</button>
+            </div>
+            <details>
+              <summary>Two-plate gate</summary>
+              <div class="editor-task-fields">
+                <label>First plate <select id="editor-scene-gate-first"></select></label>
+                <label>Second plate <select id="editor-scene-gate-second"></select></label>
+                <label>Door <select id="editor-scene-gate-door"></select></label>
+              </div>
+              <button id="editor-scene-add-gate" type="button">Add gate rule</button>
+            </details>
+            <details>
+              <summary>Linked templates</summary>
+              <div class="editor-task-fields">
+                <label>Template name <input id="editor-scene-template-name" maxlength="64"></label>
+                <label>Template <select id="editor-scene-template"></select></label>
+              </div>
+              <div class="editor-actions">
+                <button id="editor-scene-save-template" type="button">Save selection as template</button>
+                <button id="editor-scene-place-template" type="button">Place linked instance</button>
+                <button id="editor-scene-delete-template" type="button">Delete template</button>
+              </div>
+              <label>Template source <textarea id="editor-scene-template-source" rows="9" spellcheck="false"></textarea></label>
+              <button id="editor-scene-apply-template" type="button">Apply source</button>
+              <div id="editor-scene-instance-fields" hidden>
+                <p id="editor-scene-template-inputs" class="editor-hint"></p>
+                <label>Instance bindings <textarea id="editor-scene-instance-bindings" rows="4" spellcheck="false"></textarea></label>
+                <button id="editor-scene-apply-instance-bindings" type="button">Apply instance bindings</button>
+                <label>Instance overrides <textarea id="editor-scene-overrides" rows="6" spellcheck="false"></textarea></label>
+                <button id="editor-scene-apply-overrides" type="button">Apply overrides</button>
+                <button id="editor-scene-duplicate-instance" type="button">Duplicate instance</button>
+                <div id="editor-scene-leaf-fields" hidden>
+                  <label>Selected member overrides <textarea id="editor-scene-leaf-overrides" rows="4" spellcheck="false"></textarea></label>
+                  <button id="editor-scene-apply-leaf-overrides" type="button">Apply member overrides</button>
+                </div>
+              </div>
+            </details>
+            <details>
+              <summary>Script library</summary>
+              <div class="editor-actions">
+                <button id="editor-scene-new-script" type="button">New script</button>
+                <button id="editor-scene-patrol-script" type="button">Add patrol example</button>
+                <button id="editor-scene-objective-script" type="button">Add objective example</button>
+                <label>Script <select id="editor-scene-script"></select></label>
+              </div>
+              <label>Script source <textarea id="editor-scene-script-source" rows="12" spellcheck="false"></textarea></label>
+              <button id="editor-scene-apply-script" type="button">Apply script</button>
+            </details>
+          </details>
+          <details id="editor-decor" class="editor-workbench">
+            <summary>Decorative layers</summary>
+            <div class="editor-actions">
+              <label>Layer <select id="editor-decor-layer"></select></label>
+              <button id="editor-decor-add" type="button">Add layer</button>
+            </div>
+            <div id="editor-decor-fields" hidden>
+              <div class="editor-task-fields">
+                <label>Layer name <input id="editor-decor-name" maxlength="48"></label>
+                <label>Tile <select id="editor-decor-tile"></select></label>
+              </div>
+              <div class="editor-actions">
+                <label><input id="editor-decor-visible" type="checkbox"> Visible</label>
+                <button id="editor-decor-paint" type="button">Paint</button>
+                <button id="editor-decor-erase" type="button">Erase</button>
+                <button id="editor-decor-back" type="button">Move back</button>
+                <button id="editor-decor-front" type="button">Move forward</button>
+                <button id="editor-decor-remove" type="button">Remove layer</button>
+              </div>
+            </div>
+          </details>
           <section class="editor-workbench" aria-labelledby="timeline-title">
             <div class="editor-section-header">
               <h3 id="timeline-title">Wave timeline</h3>
@@ -273,6 +433,7 @@
             <label>Wave name <input id="editor-wave-name" maxlength="48"></label>
             <label>Goal
               <select id="editor-goal">
+                <option value="scripted">Scripted objective</option>
                 <option value="survive">Survive</option>
                 <option value="collect">Collect fresh snacks</option>
                 <option value="boss">Boss phase</option>
@@ -295,13 +456,23 @@
           <section>
             <h3 id="object-title">Placed objects</h3>
             <label>Object <select id="editor-object"></select></label>
-            <div class="editor-position-fields">
+            <p id="editor-selection-status" class="editor-hint" role="status" hidden></p>
+            <div id="editor-object-position" class="editor-position-fields">
               <label>Position X (%) <input id="editor-position-x" type="number" min="0" max="100" step="0.1"></label>
               <label>Position Y (%) <input id="editor-position-y" type="number" min="0" max="100" step="0.1"></label>
             </div>
+            <div id="editor-wall-fields" class="editor-position-fields" hidden>
+              <label>Wall width (arena units) <input id="editor-wall-width" type="number" min="24" step="1"></label>
+              <label>Wall height (arena units) <input id="editor-wall-height" type="number" min="24" step="1"></label>
+            </div>
             <div id="editor-zone-fields" hidden>
               <label>Zone name <input id="editor-zone-name" maxlength="48"></label>
-              <label>Zone radius (arena units) <input id="editor-zone-radius" type="number" step="1"></label>
+              <label>Zone shape <select id="editor-zone-shape"><option value="circle">Circle</option><option value="rectangle">Rectangle</option><option value="ellipse">Ellipse</option></select></label>
+              <label id="editor-zone-radius-field">Zone radius (arena units) <input id="editor-zone-radius" type="number" step="1"></label>
+              <div id="editor-zone-size" class="editor-position-fields" hidden>
+                <label>Zone width (arena units) <input id="editor-zone-width" type="number" min="48" max="240" step="1"></label>
+                <label>Zone height (arena units) <input id="editor-zone-height" type="number" min="48" max="240" step="1"></label>
+              </div>
             </div>
             <div id="editor-spawn-fields" hidden>
               <label>Trigger <select id="editor-trigger"></select></label>
@@ -330,6 +501,7 @@
             <div class="editor-actions">
               <button id="editor-move-object" type="button">Move on map</button>
               <button id="editor-duplicate-event" type="button" disabled>Duplicate event</button>
+              <button id="editor-duplicate-selection" type="button">Duplicate selection</button>
               <button id="editor-remove-object" type="button">Remove object</button>
             </div>
           </section>

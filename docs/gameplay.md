@@ -138,8 +138,18 @@ The logical arena is `760 × 600`. Authored walls constrain player movement and 
 - A spawn uses its placed point, or its placed lane and entry direction for a train. Authored pickups are stationary. A pickup becomes collectible from age `0.24 s`. It disappears at its configured field lifetime, on collection, on transition to the next wave, or on an attack restart. A lifetime of zero omits time-based expiry.
 - Authored fresh fruit takes the current fruit size tier when it spawns and retains that tier. It stays on the map as the player grows, subject to its lifetime and wave or attack transitions. The shared fruit-progress formula can award less than `0.75` points when the fruit is more than three tiers below the player.
 - Repeats use the event's delay plus the repeat interval for each occurrence after the first. Time zero is wave or attack start, task completion, or zone entry. The simulation releases each spawn on the first eligible spawn update. Since task completion follows collision processing, a zero-delay task-triggered event spawns on a subsequent tick.
-- A zone trigger begins when the player's center first reaches the circle, including its edge, during an active attempt. Starting inside counts even if the first movement tick exits the zone. A zero-delay zone event can spawn on its trigger tick. Further entries during the same attempt keep the original schedule. A restart rearms zone triggers.
+- A zone trigger begins when the player's center first reaches the circle, rectangle, or ellipse, including its edge, during an active attempt. The game samples the player's position each simulation tick. Starting inside counts even if the first movement tick exits the zone. A zero-delay zone event can spawn on its trigger tick. Further entries during the same attempt keep the original schedule. A restart rearms zone triggers.
 - An authored train uses its configured base speed and warning. An event with no saved speed uses `235` units per second. The current fruit-level movement multiplier applies to travel. The warning and event timings use the simulation clock directly.
+
+### Scripted encounters and damage
+
+Plates latch once per attempt. The player can activate one by starting on it or moving into it. A rule with only a condition runs on a transition to true. An event rule runs for matching signals that pass its condition. A script's private state and timers belong to its attachment. Disabled attachments suspend their timers. [Authoring rules](level-editor.md#gameplay-rules-and-scripts)
+
+On an active tick the game applies queued world commands and moves actors before moving the player. After normal pickup and train collisions, it evaluates tasks. A timeout restarts the attempt before script sampling. Otherwise rules run before attached handlers. A later command for the same target and property wins. Movement, enable and door changes apply on the next active tick. A closing door waits for the player and enabled actors to clear its bounds.
+
+An enabled hazard can hurt the player on overlap. An actor's damage action requires contact. These damage sources share a 0.75-second cooldown and can take at most one life together per tick. A life already lost to a pickup or train that tick suppresses the extra loss. A train shield protects against trains. Gameplay damage clears streaks, and a lethal hit takes precedence over completing an objective.
+
+A failing handler discards uncommitted script updates and commands for that sample. The run ends with **Gameplay error** and a diagnostic in the log. A previously observed plate press can still appear in the inspector. [Runtime](../src/game/gameplay.ts) · [Regression scenarios](../tests/reusable-gameplay.test.ts)
 
 ### Wave goals, tasks, and bosses
 
@@ -148,8 +158,9 @@ The logical arena is `760 × 600`. Authored walls constrain player movement and 
 | Survive wave | Stay alive for the configured duration from wave start and finish all mini-tasks. |
 | Collect wave | Pick up the configured count of fresh snacks during the wave and finish all mini-tasks. Each fresh pickup counts once for the wave regardless of fruit progress value. |
 | Reach, collect, survive, or dodge task | Touch the active beacon, collect the required fresh snacks, survive for the required time from task activation, or let the required number of trains exit without contact. Each mini-task starts when the previous one completes. |
-| Hold a zone task | Keep the player's center inside the assigned circle for the required continuous time while the task is active. Leaving resets hold progress while the deadline continues. |
+| Hold a zone task | Keep the player's center inside the assigned zone for the required continuous time while the task is active. Leaving resets hold progress while the deadline continues. |
 | Boss phase | Finish the mini-tasks and defeat the phase by touching the open switch for the configured number of hits. |
+| Scripted objective | Complete the selected objective via a rule or script and finish the wave’s mini-tasks. A controller can coordinate the logic. The selected objective records completion. |
 
 The task deadline counts from activation. If it expires before completion, the wave restarts from its first task, rebuilds its event schedule, clears current trains and pickups, and resets the wave snack count. A configured boss rest delays the restarted schedule. The run keeps score, lives, position, and any boss hits already earned. Movement and timed effects continue during the rest. Task completion on the deadline tick takes precedence over timeout. A hold counts only while its own task is active, even when the player entered the zone earlier.
 

@@ -20,6 +20,8 @@ import VolumeIcon from 'lucide/icons/volume-2.svg?raw';
 import MutedIcon from 'lucide/icons/volume-x.svg?raw';
 import { GameInput } from './game/input.ts';
 import { mountEditor } from './editor.ts';
+import { PlaytestInspector } from './playtest-inspector.ts';
+import { PlaytestHistory } from './game/playtest-debug.ts';
 import type { PlaytestRun } from './game/playtest.ts';
 import { FLAVORS, formatScore, FRUIT_PER_LEVEL, FRUIT_POINT_SCALE, type Flavor, type Round, type RoundEvent } from './game/round.ts';
 import type { MarketScene } from './game/scene.ts';
@@ -61,6 +63,7 @@ let bestAtStart = best;
 let state: Screen = 'menu';
 let scene: MarketScene | undefined;
 let run: Run = { mode: 'arcade' };
+let playtestHistory: PlaytestHistory | undefined;
 let lastLives = -1;
 let levelUpDisplay: { round: Round; previousLevel: number; startedAt: number } | undefined;
 
@@ -97,9 +100,24 @@ const startButton = element<HTMLButtonElement>('start');
 const campaignButton = element<HTMLButtonElement>('start-campaign');
 const resumeButton = element<HTMLButtonElement>('resume');
 const retryButton = element<HTMLButtonElement>('again');
-const input = new GameInput(gameCanvas, element('joystick'), () => state === 'running');
+const input = new GameInput(gameCanvas, element('joystick'), () => state === 'running' && !inspector.root.contains(document.activeElement));
 const sound = new GameSound(readPreference(MUTE_KEY) === 'true');
-const editor = mountEditor((playtest) => start({ mode: 'playtest', playtest }));
+const editor = mountEditor((playtest, close) => start({ mode: 'playtest', playtest }, close));
+const inspector = new PlaytestInspector({
+  pause: togglePause,
+  step: () => {
+    if (run.mode === 'playtest' && state === 'paused' && !document.hidden && !editor.open && !leavingPlaytest) scene?.stepPlaytest();
+  },
+  restart: () => {
+    if (run.mode === 'playtest' && state === 'paused') start(run);
+  },
+  back: () => void showTitle(),
+  overlay: (collision, paths) => scene?.setDebugOverlays(collision, paths),
+});
+inspector.root.addEventListener('focusin', () => input.clear());
+gameCanvas.addEventListener('pointerdown', () => {
+  if (state === 'running' && inspector.root.contains(document.activeElement)) gameCanvas.focus({ preventScroll: true });
+}, { capture: true });
 
 gameCanvas.tabIndex = -1;
 levelProgress.max = FRUIT_PER_LEVEL;
@@ -213,8 +231,10 @@ function showRound(round: Round): void {
 function showScreen(next: Screen, focus = true): void {
   state = next;
   arena.dataset.state = next;
+  arena.classList.toggle('playtest-paused', next === 'paused' && run.mode === 'playtest');
+  inspector.show(next, run.mode === 'playtest');
   menu.hidden = next !== 'menu';
-  paused.hidden = next !== 'paused';
+  paused.hidden = next !== 'paused' || run.mode === 'playtest';
   results.hidden = next !== 'results';
   arenaStats.hidden = next !== 'running';
   customObjective.hidden = next !== 'running' || run.mode === 'arcade';
@@ -232,54 +252,73 @@ function showScreen(next: Screen, focus = true): void {
   status.textContent = { menu: 'Ready to play', running: 'Run in progress', paused: 'Paused', results: 'Run complete' }[next];
 
   if (!focus) return;
-  const target = { menu: startButton, running: gameCanvas, paused: resumeButton, results: retryButton }[next];
+  const target = { menu: startButton, running: gameCanvas, paused: run.mode === 'playtest' ? inspector.pause : resumeButton, results: retryButton }[next];
   target.focus({ preventScroll: true });
 }
 
-function start(nextRun: Run): void {
-  if (!scene || document.hidden) return;
+function start(nextRun: Run, closeEditor?: () => void): boolean {
+  if (!scene || document.hidden || leavingPlaytest) return false;
+  const restarting = run === nextRun;
+  if (run.mode === 'playtest') scene.round.retireDebug('playtest restarted');
+  closeEditor?.();
   run = nextRun;
+  playtestHistory = run.mode === 'playtest' ? new PlaytestHistory() : undefined;
+  if (run.mode === 'playtest') inspector.begin(run.playtest, playtestHistory!, restarting);
   bestAtStart = best;
   input.clear();
   sound.unlock();
   sound.play('start');
   showScreen('running');
   if (run.mode === 'playtest') {
-    const { campaign, scope, setupName, start } = run.playtest;
-    editor.startPlaytestLog(scope, setupName);
-    scene.startRound({ campaign, start, onPlaytestEntry: editor.recordPlaytestEntry });
+    const { campaign, start } = run.playtest;
+    scene.startRound({ campaign, start, history: playtestHistory });
+    scene.setDebugOverlays(inspector.collisionEnabled, inspector.pathsEnabled);
   } else {
     scene.startRound(run.mode === 'campaign' ? { campaign: STARTER_CAMPAIGN } : undefined);
   }
+  return true;
 }
 
-function pause(): void {
+function pause(automatic = false): void {
   if (state !== 'running') return;
   scene?.setRunning(false);
   input.clear();
-  showScreen('paused', !document.hidden);
+  showScreen('paused', !document.hidden && !(automatic && inspector.root.contains(document.activeElement)));
+  inspector.refresh();
 }
 
 function resume(): void {
-  if (state !== 'paused' || document.hidden) return;
+  if (state !== 'paused' || document.hidden || editor.open || leavingPlaytest) return;
   sound.unlock();
   scene?.setRunning(true);
   showScreen('running');
 }
 
-function showTitle(): void {
+let leavingPlaytest = false;
+async function showTitle(): Promise<void> {
+  if (leavingPlaytest) return;
   const mode = run.mode;
+  if (run.mode === 'playtest') {
+    leavingPlaytest = true;
+    if (document.fullscreenElement === cabinet) {
+      try { await document.exitFullscreen(); } catch { /* The editor dialog can still open. */ }
+    }
+    scene?.round.retireDebug('returned to editor');
+    if (playtestHistory) editor.setPlaytestLog(playtestHistory.summary(run.playtest));
+    playtestHistory = undefined;
+    leavingPlaytest = false;
+  }
   run = { mode: 'arcade' };
   input.clear();
   showScreen('menu', false);
   scene?.showTitle();
   const button = mode === 'campaign' ? campaignButton : startButton;
   button.focus({ preventScroll: true });
-  if (mode === 'playtest') editor.show();
+  if (mode === 'playtest') editor.show(true);
 }
 
 function confirm(): void {
-  if (editor.open) return;
+  if (editor.open || leavingPlaytest) return;
   if (state === 'menu') start({ mode: document.activeElement === campaignButton ? 'campaign' : 'arcade' });
   if (state === 'results') start(run);
   if (state === 'paused') resume();
@@ -319,7 +358,7 @@ function onEvent(event: RoundEvent): void {
     input.clear();
     const record = element('record');
     record.hidden = Boolean(round.campaign) || round.peakScore <= bestAtStart;
-    element('results-title').textContent = round.campaignCleared
+    element('results-title').textContent = round.gameplayFault ? `Gameplay error · ${round.gameplayFault}` : round.campaignCleared
       ? run.mode === 'playtest' && run.playtest.scope === 'wave' ? 'Wave cleared' : 'Campaign cleared'
       : 'Game over';
     const campaignProgress = element('campaign-progress');
@@ -358,21 +397,28 @@ element('open-editor').addEventListener('click', () => {
 });
 retryButton.addEventListener('click', () => start(run));
 resumeButton.addEventListener('click', resume);
-element('quit').addEventListener('click', showTitle);
-element('title-screen').addEventListener('click', showTitle);
+element('quit').addEventListener('click', () => void showTitle());
+element('title-screen').addEventListener('click', () => void showTitle());
 pauseButton.addEventListener('click', togglePause);
 fullscreenPause.addEventListener('click', togglePause);
 soundButton.addEventListener('click', toggleSound);
 fullscreenButton.addEventListener('click', () => void toggleFullscreen());
 element('fullscreen-exit').addEventListener('click', () => void toggleFullscreen());
 document.addEventListener('fullscreenchange', showFullscreen);
-document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
-window.addEventListener('blur', pause);
-window.addEventListener('pagehide', pause);
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(true); });
+window.addEventListener('blur', () => pause(true));
+window.addEventListener('pagehide', () => pause(true));
+window.addEventListener('pantry-panic:activity-pause', () => pause(true));
 document.addEventListener('keydown', (event) => {
-  if (editor.open) return;
-  if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-  if (event.code === 'Enter' && !(event.target instanceof HTMLButtonElement)) {
+  if (editor.open || leavingPlaytest || event.defaultPrevented) return;
+  if (event.target instanceof Node && inspector.root.contains(event.target) && event.target instanceof HTMLSelectElement) return;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.repeat) {
+    if (event.code === 'Enter' && event.target instanceof HTMLButtonElement) event.preventDefault();
+    return;
+  }
+  if (event.code === 'Enter' && !(event.target instanceof HTMLButtonElement)
+    && !(event.target instanceof Node && inspector.root.contains(event.target))) {
     event.preventDefault();
     confirm();
   } else if (event.code === 'Escape' && (state === 'running' || state === 'paused')) {
@@ -407,7 +453,10 @@ void import('./game/scene.ts').then(({ createGame }) => {
     ],
     input: () => input.read(),
     onEvent,
-    onFrame: showRound,
+    onFrame: (round, immediate) => {
+      showRound(round);
+      inspector.frame(round, immediate);
+    },
     onReady: (ready) => {
       scene = ready;
       for (const { flavor, canvas } of fruitCanvases) fruitSprites.set(flavor, canvas.toDataURL());

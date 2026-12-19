@@ -245,6 +245,22 @@ test('timing validation catches a late first pickup and a warning that outlasts 
   assert.equal(validateCampaign([stage]), '');
 });
 
+test('timed snacks must outlast the first collectible simulation tick', () => {
+  const stage = newStage(1);
+  const wave = stage.waves[0];
+  wave.goal = 'collect';
+  wave.amount = 1;
+
+  for (const lifetime of [0.245, 0.25, 0.26]) {
+    const collectible = lifetime > 0.25;
+    wave.spawns = [{ kind: 'bao', point: stage.start, at: 0, lifetime }];
+    const round = new Round(CUSTOM_WIDTH, Math.random, [stage]);
+    for (let tick = 0; tick < 60 && !round.ended; tick++) round.step(SIMULATION_TICK, idle);
+    assert.equal(round.campaignCleared, collectible, `runtime for ${lifetime}s`);
+    assert.equal(validateCampaign([stage]) === '', collectible, `validation for ${lifetime}s`);
+  }
+});
+
 test('playtest log records the order of task, pickup, train and boss events without changing the run', () => {
   const stage = newStage(1);
   const wave = stage.waves[0];

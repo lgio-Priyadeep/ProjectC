@@ -173,6 +173,8 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-he
 .text-button:hover { color: white; text-decoration: underline; }
 #results { align-items: flex-start; overflow-y: auto; }
 #results .dialog-content { margin-block: auto; }
+.result-details, .result-actions { display: flex; flex-direction: column; align-items: center; width: 100%; }
+.result-details:focus-visible { outline: 2px solid var(--lilac); outline-offset: -2px; }
 .results-stats { display: flex; justify-content: center; flex-wrap: wrap; gap: 15px; margin: 0 0 22px; color: #cbb8d6; font: 500 .74rem/1.2 var(--mono); }
 .results-stats span { display: flex; flex-direction: column; justify-content: space-between; min-width: 72px; }
 .results-stats strong { display: block; margin-top: 4px; color: var(--lime); font-size: 1.5rem; }
@@ -284,3 +286,85 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-he
 
 @media (hover: none) and (pointer: coarse) { .keyboard-hint { display: none; } }
 @media (max-width: 335px) { .brand { font-size: 1.2rem; } .icon-button { width: 33px; } .active-shield [data-icon='shield'] { display: none; } }
+
+.arena.playtest-paused .arena-fade {
+  background: radial-gradient(ellipse at 50% 48%, transparent 34%, #120a1d7a 100%);
+}
+
+.playtest-tools {
+  border-top: 1px solid #483855;
+  background: #211a2c;
+  color: var(--lilac);
+  padding: 8px 12px;
+  min-width: 0;
+}
+
+.playtest-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.playtest-toolbar button, .playtest-toolbar select {
+  font: inherit;
+  color: inherit;
+  background: #332540;
+  border: 1px solid #655077;
+  border-radius: 5px;
+  padding: 5px 8px;
+  min-height: 32px;
+}
+.playtest-toolbar button:disabled { opacity: .5; }
+.playtest-toolbar label { display: inline-flex; gap: 5px; align-items: center; }
+.playtest-toolbar input { accent-color: var(--lilac); }
+.debug-panel { margin-top: 8px; font-size: .85rem; }
+.debug-panel p { margin: 0 0 5px; overflow-wrap: anywhere; }
+.debug-clock { font-family: var(--mono); }
+.debug-scroll {
+  max-height: min(28vh, 220px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin-top: 6px;
+  border: 1px solid #483855;
+  border-radius: 5px;
+  touch-action: pan-y;
+}
+.debug-scroll ol { list-style: none; padding: 0; margin: 0; }
+.debug-scroll li { padding: 5px 8px; overflow-wrap: anywhere; }
+.debug-scroll li + li { border-top: 1px solid #483855; }
+.cabinet:fullscreen .playtest-tools { flex: none; }
+.cabinet:fullscreen .debug-scroll { max-height: min(19vh, 160px); }
+@media (max-height: 530px) and (orientation: landscape) {
+  .cabinet:fullscreen .playtest-tools { padding-block: 4px; }
+  .cabinet:fullscreen .debug-panel { margin-top: 4px; }
+  .cabinet:fullscreen:has(.playtest-tools:not([hidden])) {
+    display: grid;
+    grid-template:
+      "hud hud" auto
+      "arena tools" minmax(0, 1fr)
+      "footer footer" auto / minmax(0, 1fr) minmax(255px, 42%);
+  }
+  .cabinet:fullscreen .hud { grid-area: hud; }
+  .cabinet:fullscreen:has(.playtest-tools:not([hidden])) .arena { grid-area: arena; height: auto; }
+  .cabinet:fullscreen .arena-footer { grid-area: footer; }
+  .cabinet:fullscreen .playtest-tools {
+    grid-area: tools;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: auto;
+    border-left: 1px solid #483855;
+  }
+  .cabinet:fullscreen .playtest-tools > .playtest-toolbar { flex: none; }
+  .cabinet:fullscreen .debug-panel { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+  .cabinet:fullscreen .debug-scroll { min-height: 36px; max-height: none; flex: 1; }
+  .cabinet:fullscreen:has(.playtest-tools:not([hidden])) #results .dialog-content { height: 100%; }
+  .cabinet:fullscreen:has(.playtest-tools:not([hidden])) .result-details {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .cabinet:fullscreen:has(.playtest-tools:not([hidden])) .result-details > * { flex-shrink: 0; }
+  .cabinet:fullscreen:has(.playtest-tools:not([hidden])) .result-actions {
+    flex: none;
+    flex-flow: row wrap;
+    justify-content: center;
+    gap: 4px 8px;
+  }
+  .cabinet:fullscreen:has(.playtest-tools:not([hidden])) .result-actions .text-button { margin-top: 0; }
+}
