@@ -1,0 +1,67 @@
+name: Verify the ProjectC iOS app
+on:
+  push:
+    branches: [codex/verify-ios-xcode]
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Prepare Capacitor assets
+        run: |
+          npm ci
+          npm run build
+          npx --no-install cap sync ios
+      - name: Build and launch the Xcode app
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          groups = json.load(sys.stdin)["devices"]
+          for runtime, devices in sorted(groups.items(), reverse=True):
+              if "SimRuntime.iOS-" not in runtime:
+                  continue
+              for device in devices:
+                  if device["isAvailable"] and device["name"].startswith("iPhone"):
+                      print(device["udid"])
+                      raise SystemExit
+          raise SystemExit("No available iPhone simulator")
+          ')
+          products="$RUNNER_TEMP/projectc-derived"
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$products" \
+            CODE_SIGNING_ALLOWED=NO build
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl status_bar "$device" override --time "9:41"
+          xcrun simctl install "$device" "$products/Build/Products/Debug-iphonesimulator/App.app"
+          xcrun simctl launch "$device" com.pantrypanic.arcade
+          cat > "$RUNNER_TEMP/check-title.swift" <<'SWIFT'
+          import Foundation
+          import Vision
+
+          let input = URL(fileURLWithPath: CommandLine.arguments[1])
+          let request = VNRecognizeTextRequest()
+          try VNImageRequestHandler(url: input).perform([request])
+          let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+              .joined(separator: " ").uppercased()
+          guard text.contains("PLAY ARCADE"), text.contains("PLAY CAMPAIGN") else { exit(1) }
+          print("Verified Pantry Panic title screen with Arcade and Campaign controls.")
+          SWIFT
+          for attempt in $(seq 1 12); do
+            xcrun simctl io "$device" screenshot "$RUNNER_TEMP/projectc-title.png"
+            if swift "$RUNNER_TEMP/check-title.swift" "$RUNNER_TEMP/projectc-title.png"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "The title screen did not render within the verification window." >&2
+          exit 1
